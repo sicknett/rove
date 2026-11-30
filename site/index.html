@@ -19,68 +19,22 @@
 <link rel="icon" type="image/png" sizes="64x64" href="assets/icon-64.png">
 <link rel="apple-touch-icon" href="assets/icon-256.png">
 <style>
-  :root {
-    --bg: #0b0c0d;
-    --ink: #eef1ef;
-    --ink-2: #b9c2bd;
-    --ink-3: #87928c;
-    --line: rgba(255, 255, 255, 0.09);
-    --sage: #9eb7a4;
-    --sage-strong: #b7cfbc;
-    --sage-ink: #0f1712;
-    --radius: 14px;
-    --gutter: clamp(16px, 5vw, 64px);
-    --max: 1180px;
-  }
+  :root { --bg: #0b0c0d; --ink: #eef1ef; --ink-2: #b9c2bd; --ink-3: #87928c; --line: rgba(255, 255, 255, 0.09); --sage-strong: #b7cfbc; --sage-ink: #0f1712; --gutter: clamp(16px, 5vw, 64px); --max: 1180px; }
   * { box-sizing: border-box; }
   html { -webkit-text-size-adjust: 100%; }
-  body {
-    margin: 0;
-    background: var(--bg);
-    color: var(--ink);
-    font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
-    font-size: 17px;
-    line-height: 1.55;
-    -webkit-font-smoothing: antialiased;
-  }
+  body { margin: 0; background: var(--bg); color: var(--ink); font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif; font-size: 17px; line-height: 1.55; -webkit-font-smoothing: antialiased; }
   a { color: inherit; }
   img { display: block; max-width: 100%; }
   .wrap { width: 100%; max-width: var(--max); margin: 0 auto; padding: 0 var(--gutter); }
 
-  /* The opening screen: ROVE's own wallpaper, the logo, and the download. */
-  .hero {
-    position: relative;
-    min-height: min(100svh, 920px);
-    display: flex;
-    flex-direction: column;
-    background: var(--bg) url("assets/background.jpg") center / cover no-repeat;
-    overflow: hidden;
-  }
-  .hero::after {
-    content: "";
-    position: absolute;
-    inset: 0;
-    background: linear-gradient(180deg, rgba(11, 12, 13, 0.35) 0%, rgba(11, 12, 13, 0.1) 40%, rgba(11, 12, 13, 0.75) 88%, var(--bg) 100%);
-    pointer-events: none;
-  }
-  .top { position: relative; z-index: 1; display: flex; align-items: center; justify-content: space-between; padding-top: 22px; }
-  .top img { height: 30px; width: auto; }
-  .top nav { display: flex; gap: 22px; font-size: 15px; }
-  .top nav a { color: var(--ink-2); text-decoration: none; }
-  .top nav a:hover { color: var(--ink); }
-  .hero__body { position: relative; z-index: 1; flex: 1; display: flex; flex-direction: column; justify-content: center; padding-block: 64px 96px; }
+  .hero { position: relative; min-height: min(100svh, 900px); display: flex; flex-direction: column; justify-content: center; background: var(--bg) url("assets/background.jpg") center / cover no-repeat; overflow: hidden; }
+  .hero::after { content: ""; position: absolute; inset: 0; background: linear-gradient(180deg, rgba(11, 12, 13, 0.3) 0%, rgba(11, 12, 13, 0.08) 45%, rgba(11, 12, 13, 0.7) 88%, var(--bg) 100%); pointer-events: none; }
+  .hero .wrap { position: relative; z-index: 1; padding-block: 72px 132px; }
   .hero__logo { width: min(520px, 78vw); height: auto; margin-bottom: 34px; }
   h1 { margin: 0 0 18px; font-size: clamp(34px, 5.4vw, 60px); line-height: 1.07; letter-spacing: -0.02em; font-weight: 700; max-width: 15ch; }
-  .lede { margin: 0 0 34px; font-size: clamp(17px, 1.6vw, 20px); color: var(--ink-2); max-width: 36em; }
+  .lede { margin: 0 0 34px; font-size: clamp(17px, 1.6vw, 20px); color: var(--ink-2); }
   .cta { display: flex; flex-wrap: wrap; align-items: center; gap: 14px 22px; }
-  .button {
-    display: inline-flex; align-items: center; gap: 12px;
-    padding: 16px 26px; border-radius: 999px;
-    background: var(--sage-strong); color: var(--sage-ink);
-    font-weight: 650; font-size: 18px; text-decoration: none;
-    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
-    transition: background-color 160ms, transform 160ms;
-  }
+  .button { display: inline-flex; align-items: center; gap: 12px; padding: 16px 26px; border-radius: 999px; background: var(--sage-strong); color: var(--sage-ink); font-weight: 650; font-size: 18px; text-decoration: none; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35); transition: background-color 160ms, transform 160ms; }
   .button:hover { background: #cfe3d3; transform: translateY(-1px); }
   .button:focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; }
   .button svg { width: 20px; height: 20px; flex: none; }
@@ -88,73 +42,36 @@
   .meta strong { color: var(--ink-2); font-weight: 600; }
   .meta a { color: var(--ink-2); }
 
-  /* Screens from the app. */
-  .shots { padding-block: 24px 40px; }
-  .shot-main { border-radius: var(--radius); overflow: hidden; box-shadow: 0 30px 80px rgba(0, 0, 0, 0.55), 0 0 0 1px var(--line); }
-  .shot-row { display: grid; grid-template-columns: repeat(2, 1fr); gap: 18px; margin-top: 18px; }
-  .shot-row img { border-radius: 12px; box-shadow: 0 18px 50px rgba(0, 0, 0, 0.45), 0 0 0 1px var(--line); }
-  .shots img { width: 100%; height: auto; }
-  figcaption { margin-top: 10px; font-size: 14px; color: var(--ink-3); }
+  /* The screens: one at a time, moved with the round buttons, the dots, the arrow keys or a swipe. */
+  .screens { position: relative; z-index: 2; margin-top: -84px; padding-bottom: 96px; }
+  .stage { position: relative; }
+  .track { display: flex; overflow-x: auto; scroll-snap-type: x mandatory; scroll-behavior: smooth; scrollbar-width: none; border-radius: 16px; box-shadow: 0 40px 100px rgba(0, 0, 0, 0.6), 0 0 0 1px var(--line); background: #060707; outline: none; }
+  .track::-webkit-scrollbar { display: none; }
+  .track img { flex: 0 0 100%; width: 100%; height: auto; aspect-ratio: 1432 / 885; object-fit: cover; object-position: top; scroll-snap-align: center; }
+  .nav-btn { position: absolute; top: 50%; width: 48px; height: 48px; margin-top: -24px; border-radius: 50%; border: 0; display: grid; place-items: center; background: rgba(20, 22, 24, 0.92); color: var(--ink); box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5), inset 0 0 0 1px rgba(255, 255, 255, 0.12); cursor: pointer; transition: background-color 150ms, transform 150ms, opacity 150ms; }
+  .nav-btn:hover { background: rgba(44, 48, 51, 0.98); transform: scale(1.06); }
+  .nav-btn:focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; }
+  .nav-btn[disabled] { opacity: 0; pointer-events: none; }
+  .nav-btn svg { width: 22px; height: 22px; }
+  .prev { left: -24px; }
+  .next { right: -24px; }
+  .dots { display: flex; justify-content: center; gap: 10px; margin-top: 22px; }
+  .dots button { width: 8px; height: 8px; padding: 0; border: 0; border-radius: 999px; background: rgba(255, 255, 255, 0.25); cursor: pointer; transition: width 200ms, background-color 200ms; }
+  .dots button[aria-current="true"] { width: 26px; background: var(--sage-strong); }
+  .dots button:focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; }
 
-  section h2 { font-size: clamp(26px, 3vw, 36px); letter-spacing: -0.015em; margin: 0 0 10px; line-height: 1.15; }
-  section .intro { color: var(--ink-2); margin: 0 0 34px; max-width: 40em; }
-  .block { padding-block: 72px; border-top: 1px solid var(--line); }
-
-  .list { margin: 0; padding: 0; list-style: none; display: grid; grid-template-columns: repeat(2, 1fr); gap: 14px 48px; font-size: 18px; }
-  .list li { display: flex; gap: 14px; align-items: baseline; }
-  .list li::before { content: ""; flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--sage); transform: translateY(-2px); }
-  .features { display: grid; grid-template-columns: repeat(3, 1fr); gap: 34px 40px; }
-  .features h3 { margin: 0 0 6px; font-size: 18px; }
-  .features p { margin: 0; color: var(--ink-2); font-size: 16px; }
-  .features .mark { width: 28px; height: 3px; border-radius: 2px; background: var(--sage); margin-bottom: 16px; }
-
-  .steps { counter-reset: step; display: grid; grid-template-columns: repeat(3, 1fr); gap: 34px 40px; margin: 0; padding: 0; list-style: none; }
-  .steps li { counter-increment: step; }
-  .steps li::before { content: counter(step); display: grid; place-items: center; width: 34px; height: 34px; border-radius: 50%; margin-bottom: 14px; background: rgba(158, 183, 164, 0.16); color: var(--sage-strong); font-weight: 700; }
-  .steps h3 { margin: 0 0 6px; font-size: 18px; }
-  .steps p { margin: 0; color: var(--ink-2); font-size: 16px; }
-
-  .faq { display: grid; grid-template-columns: repeat(2, 1fr); gap: 30px 48px; }
-  .faq h3 { margin: 0 0 6px; font-size: 17px; }
-  .faq p { margin: 0; color: var(--ink-2); font-size: 16px; }
-  code { font-family: Consolas, "Cascadia Mono", ui-monospace, monospace; font-size: 0.92em; background: rgba(255, 255, 255, 0.07); padding: 1px 6px; border-radius: 6px; }
-
-  .end { padding-block: 80px 96px; text-align: center; border-top: 1px solid var(--line); }
-  .end img { width: 72px; height: 72px; margin: 0 auto 22px; border-radius: 18px; }
-  .end h2 { margin: 0 0 24px; }
-  .end .cta { justify-content: center; }
-  .end .meta { margin-top: 14px; }
-
-  footer { border-top: 1px solid var(--line); padding-block: 28px 40px; font-size: 14px; color: var(--ink-3); }
-  footer .wrap { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 10px 24px; }
-  footer a { color: var(--ink-2); }
-
-  @media (max-width: 900px) {
-    .features, .steps { grid-template-columns: 1fr 1fr; }
-  }
   @media (max-width: 640px) {
-    body { font-size: 16px; }
-    .top nav { display: none; }
-    .hero__body { padding-block: 40px 72px; }
-    .features, .steps, .faq, .shot-row, .list { grid-template-columns: 1fr; }
+    .hero .wrap { padding-block: 48px 104px; }
     .button { width: 100%; justify-content: center; }
-    .block { padding-block: 56px; }
+    .nav-btn { display: none; }
+    .screens { margin-top: -56px; padding-bottom: 64px; }
   }
-  @media (prefers-reduced-motion: reduce) { .button { transition: none; } .button:hover { transform: none; } }
+  @media (prefers-reduced-motion: reduce) { .track { scroll-behavior: auto; } .button, .nav-btn, .dots button { transition: none; } }
 </style>
 </head>
 <body>
 <header class="hero">
-  <div class="wrap top">
-    <img src="assets/icon-64.png" alt="" width="30" height="30" style="border-radius:8px">
-    <nav aria-label="Page">
-      <a href="#features">Features</a>
-      <a href="#start">Get started</a>
-      <a href="#questions">FAQ</a>
-      <a href="https://github.com/sicknett/rove">Source</a>
-    </nav>
-  </div>
-  <div class="wrap hero__body">
+  <div class="wrap">
     <img class="hero__logo" src="assets/logo.png" alt="ROVE" width="1100" height="295">
     <h1>Movies, shows and live TV.</h1>
     <p class="lede">A streaming app for Windows. Plays from your addons and media servers.</p>
@@ -168,81 +85,23 @@
   </div>
 </header>
 
-<main>
-  <div class="wrap shots">
-    <figure class="shot-main" style="margin:0">
-      <img src="assets/shot-home.jpg" alt="ROVE's Home: a large banner with a title picked for you, and rows below it" width="1432" height="610" loading="eager">
-    </figure>
-    <div class="shot-row">
-      <figure style="margin:0"><img src="assets/shot-discover.jpg" alt="Discover, with filters and starting points" width="1432" height="885" loading="lazy"><figcaption>Discover</figcaption></figure>
-      <figure style="margin:0"><img src="assets/shot-player-suggestions.jpg" alt="The player, offering what to watch next as a film ends" width="1432" height="885" loading="lazy"><figcaption>Player</figcaption></figure>
-      <figure style="margin:0"><img src="assets/shot-search.jpg" alt="Search, with the best match on top" width="1432" height="885" loading="lazy"><figcaption>Search</figcaption></figure>
-      <figure style="margin:0"><img src="assets/shot-live-tv-guide.jpg" alt="Live TV, with a channel guide" width="1432" height="885" loading="lazy"><figcaption>Live TV</figcaption></figure>
+<main class="wrap screens" aria-label="Screens">
+  <div class="stage">
+    <div class="track" tabindex="0">
+      <img src="assets/shot-discover.jpg" alt="Discover" width="1432" height="885">
+      <img src="assets/shot-player-suggestions.jpg" alt="Player" width="1432" height="885" loading="lazy">
+      <img src="assets/shot-search.jpg" alt="Search" width="1432" height="885" loading="lazy">
+      <img src="assets/shot-live-tv-guide.jpg" alt="Live TV" width="1432" height="885" loading="lazy">
     </div>
+    <button class="nav-btn prev" type="button" aria-label="Previous screen"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg></button>
+    <button class="nav-btn next" type="button" aria-label="Next screen"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></button>
   </div>
-
-  <section class="block" id="features">
-    <div class="wrap">
-      <h2>Features</h2>
-      <ul class="list">
-        <li>Home rows picked from what you watch</li>
-        <li>Stremio addons, Jellyfin, Plex and Emby</li>
-        <li>Trakt, Simkl, MDBList and PublicMetaDB sync</li>
-        <li>Live TV with a guide (M3U or Xtream)</li>
-        <li>Skip intro, auto next episode, subtitles from the web</li>
-        <li>Share your setup with a code</li>
-      </ul>
-    </div>
-  </section>
-
-  <section class="block" id="start">
-    <div class="wrap">
-      <h2>Get started</h2>
-      <ol class="steps">
-        <li><h3>Install</h3><p>Run the Setup. No admin needed.</p></li>
-        <li><h3>Add your stuff</h3><p>Paste your addon links, sign in to your server, or enter a friend's code.</p></li>
-        <li><h3>Watch</h3><p>Updates install themselves.</p></li>
-      </ol>
-    </div>
-  </section>
-
-  <section class="block" id="questions">
-    <div class="wrap">
-      <h2>FAQ</h2>
-      <div class="faq">
-        <div><h3>Is it free?</h3><p>Yes. Open source, no account, no ads.</p></div>
-        <div><h3>Does it include content?</h3><p>No. It plays from the addons and servers you add.</p></div>
-        <div><h3>Windows shows a warning</h3><p>Click More info, then Run anyway. The app is code-signed.</p></div>
-        <div><h3>Mac or iPhone?</h3><p>Not yet.</p></div>
-      </div>
-    </div>
-  </section>
-
-  <section class="end">
-    <div class="wrap">
-      <img src="assets/icon-256.png" alt="" width="72" height="72">
-      <h2>Get ROVE</h2>
-      <div class="cta">
-        <a class="button js-download" href="https://github.com/sicknett/rove/releases/latest">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 20h14"/></svg>
-          Download for Windows
-        </a>
-      </div>
-      <p class="meta js-meta">Free · Windows 10/11</p>
-    </div>
-  </section>
+  <div class="dots"></div>
 </main>
 
-<footer>
-  <div class="wrap">
-    <span>ROVE · GPL-3.0</span>
-    <span><a href="https://github.com/sicknett/rove/releases">All releases</a> · <a href="https://github.com/sicknett/rove/blob/main/CHANGELOG.md">What's new</a> · <a href="https://github.com/sicknett/rove">Source code</a></span>
-  </div>
-</footer>
-
 <script>
-  // The download buttons point straight at the newest Setup. Without an answer from GitHub they
-  // keep pointing at the latest release's page, which has the same file.
+  // The download buttons point straight at the newest Setup; without an answer from GitHub they
+  // point at the latest release's page, which has the same file.
   (function () {
     var buttons = document.querySelectorAll('.js-download');
     var metas = document.querySelectorAll('.js-meta');
@@ -259,6 +118,44 @@
         for (var j = 0; j < metas.length; j++) metas[j].innerHTML = line;
       })
       .catch(function () {});
+  })();
+
+  // The screens: buttons, dots and arrow keys move one screen at a time.
+  (function () {
+    var track = document.querySelector('.track');
+    var slides = track.querySelectorAll('img');
+    var prev = document.querySelector('.prev');
+    var next = document.querySelector('.next');
+    var dots = document.querySelector('.dots');
+    var current = 0;
+    function go(i) {
+      i = Math.max(0, Math.min(slides.length - 1, i));
+      track.scrollTo({ left: i * track.clientWidth });
+    }
+    for (var i = 0; i < slides.length; i++) {
+      (function (i) {
+        var d = document.createElement('button');
+        d.type = 'button';
+        d.setAttribute('aria-label', slides[i].alt);
+        d.addEventListener('click', function () { go(i); });
+        dots.appendChild(d);
+      })(i);
+    }
+    function update() {
+      current = Math.round(track.scrollLeft / Math.max(1, track.clientWidth));
+      prev.disabled = current <= 0;
+      next.disabled = current >= slides.length - 1;
+      for (var k = 0; k < dots.children.length; k++) dots.children[k].setAttribute('aria-current', k === current ? 'true' : 'false');
+    }
+    prev.addEventListener('click', function () { go(current - 1); });
+    next.addEventListener('click', function () { go(current + 1); });
+    track.addEventListener('scroll', function () { window.requestAnimationFrame(update); }, { passive: true });
+    track.addEventListener('keydown', function (e) {
+      if (e.key === 'ArrowRight') { e.preventDefault(); go(current + 1); }
+      if (e.key === 'ArrowLeft') { e.preventDefault(); go(current - 1); }
+    });
+    window.addEventListener('resize', function () { go(current); });
+    update();
   })();
 </script>
 </body>
