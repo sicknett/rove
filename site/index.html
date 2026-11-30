@@ -4,11 +4,11 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ROVE · A streaming app for Windows</title>
-<meta name="description" content="ROVE is a fast, polished streaming app for Windows. It plays from the addons and media servers you choose, keeps your history with the tracker you use, and suggests what to watch next. Free.">
+<meta name="description" content="Movies, shows and live TV for Windows. Plays from your addons and media servers. Free.">
 <meta name="theme-color" content="#0b0c0d">
 <meta property="og:type" content="website">
 <meta property="og:title" content="ROVE · A streaming app for Windows">
-<meta property="og:description" content="Plays from the addons and media servers you choose. Free, code-signed, updates itself.">
+<meta property="og:description" content="Movies, shows and live TV for Windows. Free.">
 <meta property="og:url" content="https://sicknett.github.io/rove/">
 <meta property="og:image" content="https://sicknett.github.io/rove/assets/share.jpg">
 <meta property="og:image:width" content="1200">
@@ -100,6 +100,9 @@
   section .intro { color: var(--ink-2); margin: 0 0 34px; max-width: 40em; }
   .block { padding-block: 72px; border-top: 1px solid var(--line); }
 
+  .list { margin: 0; padding: 0; list-style: none; display: grid; grid-template-columns: repeat(2, 1fr); gap: 14px 48px; font-size: 18px; }
+  .list li { display: flex; gap: 14px; align-items: baseline; }
+  .list li::before { content: ""; flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--sage); transform: translateY(-2px); }
   .features { display: grid; grid-template-columns: repeat(3, 1fr); gap: 34px 40px; }
   .features h3 { margin: 0 0 6px; font-size: 18px; }
   .features p { margin: 0; color: var(--ink-2); font-size: 16px; }
@@ -133,7 +136,7 @@
     body { font-size: 16px; }
     .top nav { display: none; }
     .hero__body { padding-block: 40px 72px; }
-    .features, .steps, .faq, .shot-row { grid-template-columns: 1fr; }
+    .features, .steps, .faq, .shot-row, .list { grid-template-columns: 1fr; }
     .button { width: 100%; justify-content: center; }
     .block { padding-block: 56px; }
   }
@@ -145,22 +148,22 @@
   <div class="wrap top">
     <img src="assets/icon-64.png" alt="" width="30" height="30" style="border-radius:8px">
     <nav aria-label="Page">
-      <a href="#features">What it does</a>
-      <a href="#start">Getting started</a>
-      <a href="#questions">Questions</a>
+      <a href="#features">Features</a>
+      <a href="#start">Get started</a>
+      <a href="#questions">FAQ</a>
       <a href="https://github.com/sicknett/rove">Source</a>
     </nav>
   </div>
   <div class="wrap hero__body">
     <img class="hero__logo" src="assets/logo.png" alt="ROVE" width="1100" height="295">
-    <h1>Everything you watch, in one quiet app.</h1>
-    <p class="lede">ROVE is a fast, polished streaming app for Windows. It plays from the addons and media servers you choose, keeps your place with the tracker you already use, and finds you something good to watch next.</p>
+    <h1>Movies, shows and live TV.</h1>
+    <p class="lede">A streaming app for Windows. Plays from your addons and media servers.</p>
     <div class="cta">
       <a class="button js-download" href="https://github.com/sicknett/rove/releases/latest">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 20h14"/></svg>
         Download for Windows
       </a>
-      <span class="meta js-meta">Free · Windows 10 and 11 (64-bit)</span>
+      <span class="meta js-meta">Free · Windows 10/11</span>
     </div>
   </div>
 </header>
@@ -171,50 +174,46 @@
       <img src="assets/shot-home.jpg" alt="ROVE's Home: a large banner with a title picked for you, and rows below it" width="1432" height="610" loading="eager">
     </figure>
     <div class="shot-row">
-      <figure style="margin:0"><img src="assets/shot-discover.jpg" alt="Discover, with filters and starting points" width="1432" height="885" loading="lazy"><figcaption>Discover: filters, starting points and Surprise me.</figcaption></figure>
-      <figure style="margin:0"><img src="assets/shot-player-suggestions.jpg" alt="The player, offering what to watch next as a film ends" width="1432" height="885" loading="lazy"><figcaption>The player, suggesting what to watch next.</figcaption></figure>
-      <figure style="margin:0"><img src="assets/shot-search.jpg" alt="Search, with the best match on top" width="1432" height="885" loading="lazy"><figcaption>Search: the best match first, then films, shows and people.</figcaption></figure>
-      <figure style="margin:0"><img src="assets/shot-live-tv-guide.jpg" alt="Live TV, with a channel guide" width="1432" height="885" loading="lazy"><figcaption>Live TV from your own provider, with a guide.</figcaption></figure>
+      <figure style="margin:0"><img src="assets/shot-discover.jpg" alt="Discover, with filters and starting points" width="1432" height="885" loading="lazy"><figcaption>Discover</figcaption></figure>
+      <figure style="margin:0"><img src="assets/shot-player-suggestions.jpg" alt="The player, offering what to watch next as a film ends" width="1432" height="885" loading="lazy"><figcaption>Player</figcaption></figure>
+      <figure style="margin:0"><img src="assets/shot-search.jpg" alt="Search, with the best match on top" width="1432" height="885" loading="lazy"><figcaption>Search</figcaption></figure>
+      <figure style="margin:0"><img src="assets/shot-live-tv-guide.jpg" alt="Live TV, with a channel guide" width="1432" height="885" loading="lazy"><figcaption>Live TV</figcaption></figure>
     </div>
   </div>
 
   <section class="block" id="features">
     <div class="wrap">
-      <h2>What it does</h2>
-      <p class="intro">Built to feel like the big streaming apps: smooth, quiet, quick to start, and full of good suggestions.</p>
-      <div class="features">
-        <div><div class="mark"></div><h3>A Home made for you</h3><p>Rows from what you actually watch: new seasons, films in a series you started, people you return to, hidden gems. Every pick says why it is there.</p></div>
-        <div><div class="mark"></div><h3>Your addons and servers</h3><p>Stremio addons such as AIOStreams and AIOMetadata, and your own Jellyfin, Plex or Emby, side by side in one Home and one search.</p></div>
-        <div><div class="mark"></div><h3>A real player</h3><p>Hardware-decoded playback for nearly any file, skip intro and credits, the next episode lined up, subtitles styled your way and found online.</p></div>
-        <div><div class="mark"></div><h3>Keeps your place</h3><p>Trakt, Simkl, MDBList or PublicMetaDB keep your history, watchlist and progress in step with your other devices.</p></div>
-        <div><div class="mark"></div><h3>Live TV</h3><p>Add your M3U playlist or Xtream sign-in and watch its channels with a guide, favourites and catch-up.</p></div>
-        <div><div class="mark"></div><h3>Share your setup</h3><p>Send a friend a code with exactly the parts you choose, and they have your addons, rows and settings in a minute.</p></div>
-      </div>
+      <h2>Features</h2>
+      <ul class="list">
+        <li>Home rows picked from what you watch</li>
+        <li>Stremio addons, Jellyfin, Plex and Emby</li>
+        <li>Trakt, Simkl, MDBList and PublicMetaDB sync</li>
+        <li>Live TV with a guide (M3U or Xtream)</li>
+        <li>Skip intro, auto next episode, subtitles from the web</li>
+        <li>Share your setup with a code</li>
+      </ul>
     </div>
   </section>
 
   <section class="block" id="start">
     <div class="wrap">
-      <h2>Getting started</h2>
-      <p class="intro">About two minutes from download to watching.</p>
+      <h2>Get started</h2>
       <ol class="steps">
-        <li><h3>Install</h3><p>Run the Setup. It installs for your Windows account only, with no administrator prompt, and adds ROVE to the Start menu.</p></li>
-        <li><h3>Bring your addons</h3><p>Paste your addon links (for example from AIOStreams), sign in to your media server, or enter a code a friend shared with you.</p></li>
-        <li><h3>Watch</h3><p>Home fills with your catalogs and rows made for you. Updates arrive by themselves under Settings → About.</p></li>
+        <li><h3>Install</h3><p>Run the Setup. No admin needed.</p></li>
+        <li><h3>Add your stuff</h3><p>Paste your addon links, sign in to your server, or enter a friend's code.</p></li>
+        <li><h3>Watch</h3><p>Updates install themselves.</p></li>
       </ol>
     </div>
   </section>
 
   <section class="block" id="questions">
     <div class="wrap">
-      <h2>Questions</h2>
+      <h2>FAQ</h2>
       <div class="faq">
-        <div><h3>Is it free?</h3><p>Yes. ROVE is free and open source under the GPL-3.0 licence. There are no accounts, adverts or tracking.</p></div>
-        <div><h3>Does it come with anything to watch?</h3><p>No. ROVE plays from the addons and media servers you add yourself. It includes no content and no sources.</p></div>
-        <div><h3>Is it safe to install?</h3><p>The program and the Setup are code-signed. Windows may still show a SmartScreen notice for a newer publisher: choose More info, then Run anyway.</p></div>
-        <div><h3>How do updates work?</h3><p>ROVE checks when it starts. Under Settings → About, Update downloads, checks and installs the new version, and ROVE opens again with everything you set up.</p></div>
-        <div><h3>What does it need?</h3><p>Windows 10 or 11, 64-bit, with Microsoft Edge WebView2, which Windows 11 already has. Setup tells you if it is missing.</p></div>
-        <div><h3>Mac, iPhone or TV?</h3><p>Windows only for now. An iPhone and iPad version is being explored.</p></div>
+        <div><h3>Is it free?</h3><p>Yes. Open source, no account, no ads.</p></div>
+        <div><h3>Does it include content?</h3><p>No. It plays from the addons and servers you add.</p></div>
+        <div><h3>Windows shows a warning</h3><p>Click More info, then Run anyway. The app is code-signed.</p></div>
+        <div><h3>Mac or iPhone?</h3><p>Not yet.</p></div>
       </div>
     </div>
   </section>
@@ -222,21 +221,21 @@
   <section class="end">
     <div class="wrap">
       <img src="assets/icon-256.png" alt="" width="72" height="72">
-      <h2>Try ROVE</h2>
+      <h2>Get ROVE</h2>
       <div class="cta">
         <a class="button js-download" href="https://github.com/sicknett/rove/releases/latest">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 20h14"/></svg>
           Download for Windows
         </a>
       </div>
-      <p class="meta js-meta">Free · Windows 10 and 11 (64-bit)</p>
+      <p class="meta js-meta">Free · Windows 10/11</p>
     </div>
   </section>
 </main>
 
 <footer>
   <div class="wrap">
-    <span>ROVE · free and open source (GPL-3.0)</span>
+    <span>ROVE · GPL-3.0</span>
     <span><a href="https://github.com/sicknett/rove/releases">All releases</a> · <a href="https://github.com/sicknett/rove/blob/main/CHANGELOG.md">What's new</a> · <a href="https://github.com/sicknett/rove">Source code</a></span>
   </div>
 </footer>
@@ -255,10 +254,8 @@
         if (!setup) return;
         var version = (rel.tag_name || '').replace(/^v/, '');
         var mb = Math.round(setup.size / 1048576);
-        var date = rel.published_at ? new Date(rel.published_at).toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' }) : '';
         for (var i = 0; i < buttons.length; i++) buttons[i].href = setup.browser_download_url;
-        var line = 'Free · Windows 10 and 11 (64-bit) · <strong>Version ' + version + '</strong> · ' + mb + ' MB' + (date ? ' · ' + date : '') +
-          ' · <a href="' + rel.html_url + '">What’s new</a>';
+        var line = 'Free · Windows 10/11 · <strong>v' + version + '</strong> · ' + mb + ' MB · <a href="' + rel.html_url + '">What’s new</a>';
         for (var j = 0; j < metas.length; j++) metas[j].innerHTML = line;
       })
       .catch(function () {});
