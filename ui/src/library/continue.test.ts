@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { airTime, deriveContinue, hasAirClock, seriesPosition, upNext, type EpisodeRef } from './continue';
+import { airTime, deriveContinue, followingEpisode, hasAirClock, seriesPosition, upNext, type EpisodeRef } from './continue';
 import type { ProgressEntry, WatchedEntry } from '../state/history';
 
 const ep = (season: number, episode: number, released = '2020-01-01'): EpisodeRef => ({ id: `tt1:${season}:${episode}`, season, episode, released });
@@ -143,6 +143,42 @@ describe('upNext', () => {
   it('waits for an episode that has not aired', () => {
     const pos = seriesPosition([watched('tt1', 1, 1, 100)])!;
     expect(upNext([ep(1, 1), ep(1, 2, '2027-05-01')], pos, NOW)).toBeNull();
+  });
+
+  it('goes on from the last real episode when a special or an extra was watched last', () => {
+    const episodes = [ep(0, 1), ep(1, 1), ep(1, 2), ep(1, 3), ep(1, 4), { ...ep(1, 101), extra: true }, ep(2, 1)];
+    // Episode 2 was skipped. A special watched last does not send the viewer back to it…
+    const special = seriesPosition([watched('tt1', 1, 1, 100), watched('tt1', 1, 3, 200), watched('tt1', 0, 1, 300)])!;
+    expect(upNext(episodes, special, NOW)).toMatchObject({ season: 1, episode: 4 });
+    // …and an extra filed as S1 E101 does not put them past the season.
+    const extra = seriesPosition([watched('tt1', 1, 1, 100), watched('tt1', 1, 2, 200), watched('tt1', 1, 101, 300)])!;
+    expect(upNext(episodes, extra, NOW)).toMatchObject({ season: 1, episode: 3 });
+    // Only a special watched: the show starts at its first episode.
+    expect(upNext(episodes, seriesPosition([watched('tt1', 0, 1, 300)])!, NOW)).toMatchObject({ season: 1, episode: 1 });
+  });
+});
+
+describe('followingEpisode', () => {
+  const real = { ...ep(1, 2), id: 'tt1:1:2' };
+  const twin: EpisodeRef = { id: 'tt1:extra', season: 1, episode: 2, extra: true };
+  const episodes = [ep(0, 1), ep(1, 1), real, twin, ep(1, 3), ep(2, 1, '2027-05-01')];
+
+  it('is the next aired episode in the running order', () => {
+    expect(followingEpisode(episodes, { season: 1, episode: 1 }, NOW)).toMatchObject({ season: 1, episode: 2, id: 'tt1:1:2' });
+    // The next season has not started.
+    expect(followingEpisode(episodes, { season: 1, episode: 3 }, NOW)).toBeNull();
+  });
+
+  it('is nothing after a special or an extra', () => {
+    expect(followingEpisode(episodes, { season: 0, episode: 1 }, NOW)).toBeNull();
+    expect(followingEpisode(episodes, { season: 1, episode: 2, videoId: 'tt1:extra' }, NOW)).toBeNull();
+    expect(followingEpisode([...episodes, { ...ep(1, 101), extra: true }], { season: 1, episode: 101 }, NOW)).toBeNull();
+  });
+
+  it('still follows a real episode whose number an extra shares', () => {
+    expect(followingEpisode(episodes, { season: 1, episode: 2, videoId: 'tt1:1:2' }, NOW)).toMatchObject({ season: 1, episode: 3 });
+    // Played under the id of the other family: taken for the episode, not the extra.
+    expect(followingEpisode(episodes, { season: 1, episode: 2, videoId: 'tmdb:9:1:2' }, NOW)).toMatchObject({ season: 1, episode: 3 });
   });
 });
 

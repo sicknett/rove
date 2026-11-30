@@ -2,7 +2,7 @@
 // unwatched, else the first) and hands it to the playback session. Every target is built under
 // the title's history id (IMDb when it maps), whatever id the card that was clicked carries.
 
-import { addonsFor, fetchMeta } from '../addons/client';
+import { addonsFor, fetchMeta, fetchStreams } from '../addons/client';
 import { episodeId, parseId, tmdbTitleNumber, watchKey } from '../addons/ids';
 import type { Meta, Video } from '../addons/types';
 import { episodeGuide, episodesOf } from '../data/hooks';
@@ -11,6 +11,8 @@ import { serversFor } from '../servers';
 import { useHistory, type MediaType, type ProgressEntry } from '../state/history';
 import { alternateId, canonicalId, canonicalNow, tmdbFor } from '../tracking/idmap';
 import { toast } from '../ui/toast';
+import { navigate } from '../nav/router';
+import { settingsNow } from '../state/settings';
 import { play, usePlayback, type PlayOptions, type PlayTarget } from './session';
 import type { CardTitle } from '../media/actions';
 
@@ -114,6 +116,23 @@ export async function movieTarget(meta: Meta | null, metaId: string, card?: Part
   };
 }
 
+/**
+ * Asks the stream addons and media servers for a video's sources ahead of time and keeps their
+ * answers (for a few minutes, as long as an addon's answer is kept anyway), so that Play, when
+ * it comes, has them at once. Starts nothing and shows nothing: no stream is chosen, no search
+ * of the session's is touched, and a search that is running is not disturbed. `ep` for an
+ * episode of a show, left out for a film. Resolves when every provider has answered; `signal`
+ * lets the caller stop waiting (the page was left).
+ *
+ * For whoever knows a Play is likely: the player before the next episode, a title page once it
+ * is open.
+ */
+export async function prepareSources(meta: Meta | null, metaId: string, ep?: EpisodeRef, signal?: AbortSignal): Promise<void> {
+  const target = ep ? await episodeTarget(meta, metaId, ep) : await movieTarget(meta, metaId);
+  if (signal?.aborted) return;
+  await fetchStreams(target.type === 'movie' ? 'movie' : 'series', target.videoId, () => undefined, signal).catch(() => undefined);
+}
+
 interface Launch {
   key: string;
   /** What "finding" shows while this launch is prepared; also how the launch knows it is still wanted. */
@@ -152,9 +171,18 @@ async function prepare(key: string, about: Omit<PlayTarget, 'videoId' | 'name'> 
     // From here the session shows its own state (finding, the source list, or the resume question).
     launch = null;
     clearTimeout(show);
-    if (shown) usePlayback.setState({ finding: null });
-    if (typeof ready === 'string') toast.error(ready);
-    else await play(ready.target, ready.opts);
+    if (typeof ready === 'string') {
+      if (shown) usePlayback.setState({ finding: null });
+      toast.error(ready);
+      return;
+    }
+    // The session takes "finding" over in the same step it is started in (a search puts its
+    // own target there, a stream that starts clears it), so the loading screen that was up for
+    // this launch carries on without a gap. Only when the session left it alone (it is asking
+    // whether to resume) is it taken down here.
+    const playing = play(ready.target, ready.opts);
+    if (usePlayback.getState().finding === mine.holder) usePlayback.setState({ finding: null });
+    await playing;
   } catch (e) {
     console.error(e);
     toast.error('Could not start playback.');
@@ -205,8 +233,35 @@ export function playEpisode(meta: Meta | null, metaId: string, ep: EpisodeRef, o
   return prepare(`series:${metaId}:${ep.season}:${ep.episode}:${opts.choose ? 'choose' : 'play'}`, about, async () => ({ target: await episodeTarget(meta, metaId, ep, card), opts: { meta, ...opts } }));
 }
 
-/** Continue Watching card. */
-export function playContinue(item: { metaId: string; type: MediaType; season?: number; episode?: number; videoId?: string; episodeTitle?: string; name?: string; poster?: string; background?: string; logo?: string }): Promise<void> {
+/**
+ * Whether what is being handled right now is a choice from a menu (a card's right-click menu).
+ * "Play" chosen there always plays; only a press on the card itself follows the setting below.
+ */
+function fromMenu(): boolean {
+  if (typeof window === 'undefined' || typeof Element === 'undefined') return false;
+  const target = window.event?.target;
+  return target instanceof Element && !!target.closest('[role="menuitem"]');
+}
+
+/**
+ * What a press on a Continue Watching card does: plays at once, or opens the title's page
+ * (Settings → Playback, "Continue Watching cards"). True when it opened the page.
+ */
+export function continueOpensPage(item: { metaId: string; type: MediaType; season?: number }, opts: { play?: boolean } = {}): boolean {
+  if (opts.play || settingsNow().playback.continuePlays || fromMenu()) return false;
+  navigate({ name: 'title', type: item.type, id: item.metaId, season: item.type === 'series' ? item.season : undefined });
+  return true;
+}
+
+/**
+ * Continue Watching card. With "play at once" off in Settings a press on the card opens the
+ * title's page instead; `play: true` plays whatever the setting (a "Play" in a menu).
+ */
+export function playContinue(
+  item: { metaId: string; type: MediaType; season?: number; episode?: number; videoId?: string; episodeTitle?: string; name?: string; poster?: string; background?: string; logo?: string },
+  opts: { play?: boolean } = {},
+): Promise<void> {
+  if (continueOpensPage(item, opts)) return Promise.resolve();
   if (item.type === 'movie') return playTitle('movie', item.metaId, item);
   const { season, episode } = item;
   if (season === undefined || episode === undefined) return playTitle('series', item.metaId, item);

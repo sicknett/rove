@@ -16,9 +16,13 @@ interface ToastState {
 
 let nextId = 1;
 
+/** How long a toast stays: one that only tells, and one that offers something to press (an Undo is the only way back). */
+export const TOAST_MS = 4200;
+export const TOAST_ACTION_MS = 8000;
+
 export const useToasts = create<ToastState>((set, get) => ({
   toasts: [],
-  show(t, ms = 4200) {
+  show(t, ms = t.action ? TOAST_ACTION_MS : TOAST_MS) {
     const id = nextId++;
     set({ toasts: [...get().toasts.filter((x) => x.text !== t.text), { ...t, id }].slice(-4) });
     if (ms > 0) window.setTimeout(() => get().dismiss(id), ms);
@@ -32,7 +36,7 @@ export const useToasts = create<ToastState>((set, get) => ({
 export const toast = {
   info: (text: string, action?: Toast['action']) => useToasts.getState().show({ kind: 'info', text, action }),
   success: (text: string, action?: Toast['action']) => useToasts.getState().show({ kind: 'success', text, action }),
-  error: (text: string, action?: Toast['action']) => useToasts.getState().show({ kind: 'error', text, action }, 7000),
+  error: (text: string, action?: Toast['action']) => useToasts.getState().show({ kind: 'error', text, action }, action ? TOAST_ACTION_MS : 7000),
 };
 
 export function ToastViewport() {
@@ -50,8 +54,9 @@ export function ToastViewport() {
             <button
               className="toast-card__action"
               onClick={() => {
-                t.action!.run();
+                // Gone first: an action that fails must not leave its toast up to be pressed again.
                 dismiss(t.id);
+                t.action!.run();
               }}
             >
               {t.action.label}

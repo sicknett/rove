@@ -1,6 +1,6 @@
 import { tmdbResized } from '../meta/tmdb';
 import { memo, useContext, useRef, useState } from 'react';
-import { Check, Play, Star } from 'lucide-react';
+import { Check, Play, Server, Star } from 'lucide-react';
 import { Img } from '../ui/Img';
 import { ProgressLine, type MenuItem } from '../ui/controls';
 import { navigate } from '../nav/router';
@@ -9,12 +9,17 @@ import { titleMenu, type CardTitle } from './actions';
 import { useHistory } from '../state/history';
 import { useSettings } from '../state/settings';
 import { useInWatchlist } from '../library/watchlist';
+import { useOnServer } from '../servers/library';
 import { canonicalNow } from '../tracking/idmap';
 import { formatTime } from '../format';
 import { playTitle } from '../player/launch';
 import { CardPreview, type PreviewState } from './CardPreview';
 import { RowContext } from './Row';
 import { armPreview, disarmPreview, previewArt, previewsOn } from './preview';
+import { posterCaption } from './caption';
+import { airsLabel, leftLabel, leftTitle } from './episodesLeft';
+import { useEpisodeStatus } from './useEpisodeStatus';
+import './cards.css';
 
 function Monogram({ name }: { name?: string }) {
   return (
@@ -22,6 +27,45 @@ function Monogram({ name }: { name?: string }) {
       {name?.trim()?.[0]?.toUpperCase() ?? '?'}
     </span>
   );
+}
+
+/**
+ * The mark on a poster of a title one of the person's media servers has. Drawn only with the mark
+ * switched on (Settings → Media servers): the card itself reads that one switch, and only then
+ * is the servers' library looked at, here, for the card's title.
+ */
+function ServerBadge({ metaId, type }: { metaId: string; type: string }) {
+  if (!useOnServer(metaId, type)) return null;
+  return (
+    <span className="card__badge card__badge--server" title="On your server">
+      <Server size={12} />
+    </span>
+  );
+}
+
+/**
+ * On a Continue Watching card of a show: how many aired episodes are left to watch, or the day
+ * the episode it waits for airs. Drawn only where it can be told from what is already in memory
+ * (useEpisodeStatus); `airsAt` is for a caller that knows the day itself.
+ */
+function EpisodeBadge({ metaId, season, episode, airsAt }: { metaId: string; season?: number; episode?: number; airsAt?: number }) {
+  const status = useEpisodeStatus(metaId, season, episode, true);
+  const airs = airsAt ?? status?.airsAt;
+  if (airs !== undefined && airs > Date.now()) return <span className="card__left card__left--airs">{airsLabel(airs, Date.now())}</span>;
+  if (!status || status.left < 1) return null;
+  return (
+    <span className="card__left" title={leftTitle(status.left)} aria-label={leftTitle(status.left)}>
+      {leftLabel(status.left)}
+    </span>
+  );
+}
+
+/** Whether a Continue Watching card gets the badge: a show's card with an episode to count from, and the switch on. */
+function useEpisodeBadge(title: CardTitle, continueKey: string | undefined, season: number | undefined, airsAt: number | undefined): boolean {
+  const on = useSettings((s) => s.settings.appearance.episodesLeft);
+  if (!continueKey || title.type !== 'series') return false;
+  // The day an episode airs is told whatever the switch says: a card that cannot be played has to say why.
+  return airsAt !== undefined || (on && season !== undefined);
 }
 
 interface PosterProps {
@@ -40,6 +84,13 @@ interface PosterProps {
   episode?: number;
   /** More entries for the card's menu, after the usual ones (a recommendation's "Not interested"). Asked for when the menu opens. */
   menuExtra?: () => (MenuItem | 'divider')[];
+  /**
+   * Why the title is in this row, as one short line ("Because you watched Severance"): shown in
+   * the preview the card opens into. It costs a card at rest nothing.
+   */
+  why?: string;
+  /** A Continue Watching card that waits for an episode: when it airs. The card then opens the title instead of playing. */
+  airsAt?: number;
 }
 
 /**
@@ -47,7 +98,7 @@ interface PosterProps {
  * opens into a preview with the title's trailer when the pointer rests on it; in a grid, with
  * the setting off or with motion reduced, it does not.
  */
-export const PosterCard = memo(function PosterCard({ title, progress, onPlay, subtitle, continueKey, season, episode, menuExtra }: PosterProps) {
+export const PosterCard = memo(function PosterCard({ title, progress, onPlay, subtitle, continueKey, season, episode, menuExtra, why, airsAt }: PosterProps) {
   const row = useContext(RowContext);
   const root = useRef<HTMLDivElement>(null);
   const [preview, setPreview] = useState<PreviewState>('closed');
@@ -56,11 +107,21 @@ export const PosterCard = memo(function PosterCard({ title, progress, onPlay, su
   // History keeps a title under its IMDb id when that is known; a card may carry its `tmdb:` id.
   const watched = useHistory((s) => title.type === 'movie' && !!s.watched[canonicalNow(title.metaId, 'movie')]);
   const inList = useInWatchlist(title.metaId, title.type);
+  // One read of a switch; the servers' library is only consulted (in ServerBadge) while it is on.
+  const serverMark = useSettings((s) => s.settings.servers.badge);
   const showRatings = useSettings((s) => s.settings.appearance.showRatings);
+  // Each a switch in Settings → Appearance. A change of either draws the cards again; a card at rest does nothing for them.
+  const showTitles = useSettings((s) => s.settings.appearance.showTitles);
+  const showYear = useSettings((s) => s.settings.appearance.showYear);
+  const badge = useEpisodeBadge(title, continueKey, season, airsAt);
   const rating = Number(title.rating);
   const open = () => navigate({ name: 'title', type: title.type, id: title.metaId });
-  const plays = !!continueKey && !!onPlay;
-  const sub = subtitle ?? (title.year ? String(title.year).slice(0, 9) : undefined);
+  // An episode that has not aired cannot be played: its card opens the show.
+  const waits = airsAt !== undefined && airsAt > Date.now();
+  const plays = !!continueKey && !!onPlay && !waits;
+  // What stands under the poster (caption.ts). With no line at all the card has no caption, and its row closes up (cards.css).
+  const caption = posterCaption({ showTitles, showYear, name: title.name, year: title.year, subtitle, plays });
+  const lines = caption.lines;
   // The pointer has come onto the poster: it opens if it rests there (preview.ts). Not for a
   // touch, nor with a button held (a drag passing over). Focus does not open it: that would
   // fire all along a row being tabbed through.
@@ -86,8 +147,8 @@ export const PosterCard = memo(function PosterCard({ title, progress, onPlay, su
   return (
     <div
       ref={root}
-      className={`card card--poster${preview !== 'closed' ? ' card--preview' : ''}${preview === 'open' ? ' is-expanded' : ''}`}
-      onContextMenu={(e) => openContextMenu(e, [...titleMenu(title, { onPlay, continueKey, season, episode }), ...(menuExtra?.() ?? [])])}
+      className={`card card--poster${lines < 2 ? ` card--lines-${lines}` : ''}${preview !== 'closed' ? ' card--preview' : ''}${preview === 'open' ? ' is-expanded' : ''}`}
+      onContextMenu={(e) => openContextMenu(e, [...titleMenu(title, { onPlay: waits ? undefined : onPlay, continueKey, season, episode }), ...(menuExtra?.() ?? [])])}
       onPointerLeave={row ? leave : undefined}
     >
       <button
@@ -106,11 +167,13 @@ export const PosterCard = memo(function PosterCard({ title, progress, onPlay, su
           </span>
         )}
         {inList && !watched && <span className="card__badge card__badge--list" title="On your Watchlist" />}
+        {serverMark && <ServerBadge metaId={title.metaId} type={title.type} />}
         {showRatings && rating > 0 && (
           <span className="card__rating">
             <Star size={11} fill="currentColor" strokeWidth={0} /> {rating.toFixed(1)}
           </span>
         )}
+        {badge && <EpisodeBadge metaId={title.metaId} season={season} episode={episode} airsAt={airsAt} />}
         {progress !== undefined && progress > 0 && (
           <span className="card__progress">
             <ProgressLine value={progress} />
@@ -119,24 +182,33 @@ export const PosterCard = memo(function PosterCard({ title, progress, onPlay, su
       </button>
       {/* Over the frame, not in it: it has buttons of its own. A click on the picture still reaches the frame. */}
       {row && preview !== 'closed' && (
-        <CardPreview title={title} card={root} row={row} pointerX={openedAt} inList={inList} closing={preview === 'closing'} onPlay={onPlay ?? (() => void playTitle(title.type, title.metaId, title))} onState={setPreview} />
+        <CardPreview title={title} card={root} row={row} pointerX={openedAt} inList={inList} why={why} closing={preview === 'closing'} onPlay={onPlay ?? (() => void playTitle(title.type, title.metaId, title))} onState={setPreview} />
       )}
-      <div className="card__caption">
-        {plays ? (
-          <button className="card__name card__name--link" onClick={open} title={title.name}>
-            {title.name ?? subtitle}
-          </button>
-        ) : (
-          <span className="card__name" title={title.name}>
-            {title.name}
-          </span>
-        )}
-        {sub && (title.name || !plays) && (
-          <span className="card__sub" title={subtitle}>
-            {sub}
-          </span>
-        )}
-      </div>
+      {lines > 0 && (
+        <div className="card__caption">
+          {caption.name &&
+            (caption.link === 'name' ? (
+              <button className="card__name card__name--link" onClick={open} title={title.name}>
+                {caption.name}
+              </button>
+            ) : (
+              <span className="card__name" title={title.name}>
+                {caption.name}
+              </span>
+            ))}
+          {caption.sub &&
+            (caption.link === 'sub' ? (
+              // The one line left is the way to the title's page (the poster plays).
+              <button className="card__sub card__name--link" onClick={open} title={title.name ?? subtitle}>
+                {caption.sub}
+              </button>
+            ) : (
+              <span className="card__sub" title={subtitle}>
+                {caption.sub}
+              </span>
+            ))}
+        </div>
+      )}
     </div>
   );
 });
@@ -151,22 +223,33 @@ interface WideProps {
   season?: number;
   episode?: number;
   onPlay: () => void;
+  /** The card waits for an episode: when it airs. It then opens the title instead of playing. */
+  airsAt?: number;
 }
 
 /** A 16:9 card for Continue Watching: art, logo or name, what's next, progress. */
-export const WideCard = memo(function WideCard({ title, image, subtitle, progress, remainingS, continueKey, season, episode, onPlay }: WideProps) {
+export const WideCard = memo(function WideCard({ title, image, subtitle, progress, remainingS, continueKey, season, episode, onPlay, airsAt }: WideProps) {
   const open = () => navigate({ name: 'title', type: title.type, id: title.metaId });
+  const showTitles = useSettings((s) => s.settings.appearance.showTitles);
+  const badge = useEpisodeBadge(title, continueKey, season, airsAt);
+  const waits = airsAt !== undefined && airsAt > Date.now();
+  // The picture carries the name (its logo, or the name in words): with names under posters off, the line under it goes too.
+  const named = showTitles || !title.name;
+  const sub = [title.name ? subtitle : undefined, remainingS !== undefined && remainingS > 0 ? formatRemaining(remainingS) : undefined].filter(Boolean).join(' · ');
   return (
-    <div className="card card--wide" onContextMenu={(e) => openContextMenu(e, titleMenu(title, { onPlay, continueKey, season, episode }))}>
-      <button className="card__frame" onClick={onPlay} aria-label={`Play ${title.name ?? ''} ${subtitle ?? ''}`}>
+    <div className={`card card--wide${named ? '' : ' card--lines-1'}`} onContextMenu={(e) => openContextMenu(e, titleMenu(title, { onPlay: waits ? undefined : onPlay, continueKey, season, episode }))}>
+      <button className="card__frame" onClick={waits ? open : onPlay} aria-label={waits ? `${title.name ?? ''} ${subtitle ?? ''}` : `Play ${title.name ?? ''} ${subtitle ?? ''}`}>
         <Img src={tmdbResized(image ?? title.background ?? title.poster, 'w780')} alt="" className="card__img" fallback={<Monogram name={title.name} />} />
         <span className="card__scrim" aria-hidden />
         <span className="card__wide-text">
           {title.logo ? <Img src={title.logo} alt={title.name} className="card__logo" fallback={<span className="card__wide-name">{title.name}</span>} /> : <span className="card__wide-name">{title.name}</span>}
         </span>
-        <span className="card__play" aria-hidden>
-          <Play size={20} fill="currentColor" strokeWidth={0} />
-        </span>
+        {!waits && (
+          <span className="card__play" aria-hidden>
+            <Play size={20} fill="currentColor" strokeWidth={0} />
+          </span>
+        )}
+        {badge && <EpisodeBadge metaId={title.metaId} season={season} episode={episode} airsAt={airsAt} />}
         {progress !== undefined && progress > 0 && (
           <span className="card__progress">
             <ProgressLine value={progress} />
@@ -174,11 +257,77 @@ export const WideCard = memo(function WideCard({ title, image, subtitle, progres
         )}
       </button>
       <div className="card__caption card__caption--wide">
-        <button className="card__name card__name--link" onClick={open} title={title.name}>
-          {title.name ?? subtitle}
-        </button>
-        <span className="card__sub">{[title.name ? subtitle : undefined, remainingS !== undefined && remainingS > 0 ? formatRemaining(remainingS) : undefined].filter(Boolean).join(' · ')}</span>
+        {named ? (
+          <>
+            <button className="card__name card__name--link" onClick={open} title={title.name}>
+              {title.name ?? subtitle}
+            </button>
+            <span className="card__sub">{sub}</span>
+          </>
+        ) : (
+          // The one line left is the way to the title's page (the picture plays).
+          <button className="card__sub card__name--link" onClick={open} title={title.name}>
+            {sub || title.name}
+          </button>
+        )}
       </div>
+    </div>
+  );
+});
+
+/**
+ * A card as a place in a numbered row (a Top 10): the card, with its place as a large numeral
+ * beside it. Two figures for every place, so the row keeps one rhythm; the padding nought is
+ * dimmed. The numeral is drawn before the card (styles.css `.rank__num`), and the row scrolls and
+ * snaps by this wrapper. Give the row `className="row--top10"`.
+ */
+export function Ranked({ rank, children }: { rank: number; children: React.ReactNode }) {
+  return (
+    <div className="rank" role="group" aria-label={`Number ${rank}`}>
+      {children}
+      <span className="rank__num" aria-hidden>
+        {rank < 10 && <span className="rank__zero">0</span>}
+        {rank}
+      </span>
+    </div>
+  );
+}
+
+interface FeatureProps {
+  title: CardTitle;
+  /** Why it is featured ("Season 3 is out", "You watched 2 of the 3 films"): the line under the picture. */
+  why?: string;
+  menuExtra?: () => (MenuItem | 'divider')[];
+}
+
+/**
+ * A 16:9 card for a row that features a few titles with a reason each (a new season, the next
+ * film of a series): the backdrop with the name on it, and the reason below. It opens the title.
+ */
+export const FeatureCard = memo(function FeatureCard({ title, why, menuExtra }: FeatureProps) {
+  const open = () => navigate({ name: 'title', type: title.type, id: title.metaId });
+  const showYear = useSettings((s) => s.settings.appearance.showYear);
+  const year = showYear && title.year ? String(title.year).slice(0, 9) : undefined;
+  const lines = (why ? 1 : 0) + (year ? 1 : 0);
+  return (
+    <div className={`card card--wide card--feature${lines < 2 ? ` card--lines-${lines}` : ''}`} onContextMenu={(e) => openContextMenu(e, [...titleMenu(title, {}), ...(menuExtra?.() ?? [])])}>
+      <button className="card__frame" onClick={open} aria-label={why ? `${title.name ?? ''}. ${why}` : title.name}>
+        <Img src={tmdbResized(title.background ?? title.poster, 'w780')} alt="" className="card__img" fallback={<Monogram name={title.name} />} />
+        <span className="card__scrim" aria-hidden />
+        <span className="card__wide-text">
+          <span className="card__wide-name">{title.name}</span>
+        </span>
+      </button>
+      {lines > 0 && (
+        <div className="card__caption card__caption--wide">
+          {why && (
+            <span className="card__why" title={why}>
+              {why}
+            </span>
+          )}
+          {year && <span className="card__sub">{year}</span>}
+        </div>
+      )}
     </div>
   );
 });

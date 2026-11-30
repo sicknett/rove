@@ -10,7 +10,7 @@ import { Button, Empty, Select, Skeleton, Spinner } from '../../ui/controls';
 import { discoverRoute } from '../discover/filters';
 import { PeopleSkeleton, PersonCard, PreviewCard } from '../shared/cards';
 import { Featured, FeaturedPerson } from '../shared/Featured';
-import { hitKey, hitPreview, type TitleHit } from '../shared/hits';
+import { hitKey, hitPreview, kidSafe, type TitleHit } from '../shared/hits';
 import { useTrending } from './data';
 import { sortHits, sortPreviews, WHERE_LABEL, type OwnTitle, type Sort } from './logic';
 import type { SearchModel } from './model';
@@ -176,10 +176,19 @@ export function Results({ model, tab, onTab, sort, active, assistant, onAsk }: P
   const showHits = sortHits(model.showHits, sort);
   const extrasOf = (type: string) => sortPreviews(model.addonGroups.find(([t]) => t === type)?.[1] ?? [], sort);
   const servers = model.serverName ? `On ${model.serverName}` : 'On your servers';
-  const suggest = useTrending(active && !model.loading && model.empty && !model.failed.length);
+  const suggest = useTrending(active && !model.loading && model.empty && !model.allFailed);
+  const failedNote = model.failed.length > 0 && !model.loading && (
+    <p className="load-more">
+      {named(model.failed)} did not answer.
+      <button className="row__more" onClick={model.retry}>
+        Try again
+      </button>
+    </p>
+  );
 
   if (!model.loading && model.empty) {
-    if (model.failed.length) {
+    // Only when nobody answered. One addon that is down does not turn "nothing found" into a fault.
+    if (model.allFailed) {
       return (
         <Empty
           title="Search did not load"
@@ -193,7 +202,8 @@ export function Results({ model, tab, onTab, sort, active, assistant, onAsk }: P
         </Empty>
       );
     }
-    const trending = (suggest.titles.data ?? []).filter((h) => h.poster).slice(0, ROW_SHOWS);
+    // /trending cannot be asked for family titles only, so a Kids profile sees the ones that are.
+    const trending = (suggest.titles.data ?? []).filter((h) => h.poster && (!model.kids || kidSafe(h))).slice(0, ROW_SHOWS);
     return (
       <>
         <Empty
@@ -213,6 +223,7 @@ export function Results({ model, tab, onTab, sort, active, assistant, onAsk }: P
         >
           Check the spelling, try fewer words or the title in its original language. A year narrows a common name: “dune 2021”.
         </Empty>
+        {failedNote}
         {trending.length > 0 && (
           <Row title="Trending now">
             {trending.map((h) => (
@@ -223,15 +234,6 @@ export function Results({ model, tab, onTab, sort, active, assistant, onAsk }: P
       </>
     );
   }
-
-  const failedNote = model.failed.length > 0 && !model.loading && (
-    <p className="load-more">
-      {named(model.failed)} did not answer.
-      <button className="row__more" onClick={model.retry}>
-        Try again
-      </button>
-    </p>
-  );
 
   if (tab === 'people') {
     return (

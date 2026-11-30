@@ -1,0 +1,26 @@
+/* What Settings → Appearance changes about cards, and the badge on a Continue Watching card. The
+   cards themselves are drawn by styles.css (`.card`). Nothing here blurs, masks or filters, and
+   nothing is added to a card at rest beyond a class. */
+
+/* ---------- Posters without a name, a year, or either under them ---------- */
+/* A card says how many lines its caption has when that is fewer than two (`card--lines-1`, and
+   `card--lines-0` for no caption at all). A card kept out of sight is sized from this, so a row
+   of bare posters is no taller than its posters. */
+.row__scroller > .card.card--lines-0 { contain-intrinsic-size: var(--card-w) calc(var(--card-w) * 1.5); }
+.row__scroller > .card.card--lines-1 { contain-intrinsic-size: var(--card-w) calc(var(--card-w) * 1.5 + 34px); }
+.row__scroller > .card--wide.card--lines-0 { contain-intrinsic-size: calc(var(--card-w) * 1.9) calc(var(--card-w) * 1.07); }
+.row__scroller > .card--wide.card--lines-1 { contain-intrinsic-size: calc(var(--card-w) * 1.9) calc(var(--card-w) * 1.07 + 34px); }
+/* The row's arrows stand level with the middle of the art: with shorter captions, or none, there
+   is less under the art to allow for. Asked of the row's own cards, so a row of folders (which
+   never had captions) is right as well. */
+.row .row__viewport:not(:has(.card__caption)) .row__arrow { bottom: 14px; }
+.row .row__viewport:has(.card--lines-1):not(:has(.card:not(.card--lines-1) > .card__caption)) .row__arrow { bottom: 43px; }
+/* A caption's one line that is also the way to the title's page (a Continue Watching card with names off). */
+button.card__sub { display: block; max-width: 100%; text-align: left; }
+button.card__sub:hover { color: var(--accent-strong); }
+
+/* ---------- Continue Watching: episodes left, or the day the next one airs ---------- */
+.card__left { position: absolute; left: 8px; top: 8px; padding: 3px 8px; border-radius: 7px; background: rgba(8, 9, 10, 0.82); font-size: 11.5px; font-weight: 650; letter-spacing: 0.01em; line-height: 1.35; color: var(--ink); white-space: nowrap; pointer-events: none; }
+.card__left--airs { color: var(--accent-strong); }
+/* In a preview the picture is another one: the badge steps aside with the rating. */
+.card--preview .card__left { opacity: 0; }

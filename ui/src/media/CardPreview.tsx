@@ -27,6 +27,8 @@ interface Props {
   /** Where on the screen the pointer was when the card opened. */
   pointerX: number;
   inList: boolean;
+  /** Why the title is in the row, when the row said ("Because you watched Severance"). */
+  why?: string;
   /** The card is on its way back to a poster: the picture fades and the trailer is gone. */
   closing: boolean;
   onPlay: () => void;
@@ -34,7 +36,7 @@ interface Props {
   onState: (state: PreviewState) => void;
 }
 
-export function CardPreview({ title, card, row, pointerX, inList, closing, onPlay, onState }: Props) {
+export function CardPreview({ title, card, row, pointerX, inList, why, closing, onPlay, onState }: Props) {
   const tmdb = useTmdb(title.type, title.metaId);
   const { active } = useScreen();
   // The card has finished widening: only then is the trailer's frame made, so loading it never
@@ -104,6 +106,11 @@ export function CardPreview({ title, card, row, pointerX, inList, closing, onPla
         {!tmdb.isLoading && (
           <div className="preview__text">
             {logo ? <Img src={logo} alt={title.name} className="preview__logo" loading="eager" fallback={name} /> : name}
+            {why && (
+              <div className="preview__why" title={why}>
+                {why}
+              </div>
+            )}
             <div className="preview__facts">
               {facts.year && <span>{facts.year}</span>}
               {facts.certification && <span className="preview__cert">{facts.certification}</span>}

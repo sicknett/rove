@@ -1,0 +1,9 @@
+/* Home's Upcoming row: a wide card (styles.css `.card--wide`) with the day it airs in its corner.
+   Only what the row adds; the card itself is the one every wide row uses. */
+
+.upcard__day { position: absolute; top: 10px; left: 10px; z-index: 1; display: inline-flex; align-items: baseline; gap: 7px; max-width: calc(100% - 20px); padding: 4px 9px; border-radius: 7px; background: rgba(8, 9, 10, 0.82); font-size: 12.5px; font-weight: 650; letter-spacing: 0.01em; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; }
+.upcard__day.is-today { background: var(--accent); color: var(--accent-ink); }
+.upcard__time { font-weight: 500; opacity: 0.78; }
+
+/* Library → Dropped: the shows as plain lines, each with its way back. */
+.dropped-note { margin: 0 0 14px; max-width: 76ch; font-size: 13.5px; line-height: 1.5; color: var(--ink-3); }

@@ -1,0 +1,124 @@
+/* Editing Home's rows: on Home, in place of the rows, and as the list in Settings → Home layout.
+   Flat bars on the page, nothing boxed inside them. A dragged bar and the ones stepping aside
+   move by transform alone; nothing here blurs, masks or filters. */
+
+/* ---------- The page on Home ---------- */
+.home--editing { min-height: 100%; padding: 0 var(--gutter) 72px calc(var(--sidebar-w) + var(--gutter) - 12px); }
+.hedit--home { max-width: 1080px; }
+
+/* ---------- The bar that stays put: what is shown, Add a row, Undo, Done ---------- */
+.hedit__bar { position: sticky; top: 0; z-index: 6; display: flex; align-items: flex-end; justify-content: space-between; gap: 14px 24px; flex-wrap: wrap; background: var(--bg); box-shadow: 0 1px 0 var(--line); }
+.hedit--home .hedit__bar { padding: calc(var(--titlebar-h) + 20px) 0 16px; }
+.hedit--settings .hedit__bar { margin-top: calc(-1 * var(--titlebar-h)); padding: calc(var(--titlebar-h) + 8px) 0 12px; }
+.hedit--settings .s-group__title { margin: 0 0 2px; }
+.hedit__lead { min-width: 0; display: grid; gap: 4px; }
+.hedit__title { margin: 0; font-size: 28px; font-weight: 700; letter-spacing: -0.022em; line-height: 1.15; }
+.hedit__status { margin: 0; display: flex; align-items: center; flex-wrap: wrap; gap: 2px 14px; font-size: 13px; color: var(--ink-3); }
+.hedit--settings .hedit__status { font-size: 13.5px; color: var(--ink-2); }
+.hedit__jump { border-radius: 4px; font-weight: 600; color: var(--ink-2); text-decoration: underline; text-decoration-color: var(--line-2); text-underline-offset: 3px; transition: color 130ms; }
+.hedit__jump:hover { color: var(--accent-strong); }
+.hedit__tools { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.hedit__hint { margin: 14px 0 12px; max-width: 100ch; font-size: 12.5px; line-height: 2; color: var(--ink-3); }
+.hedit__hint kbd { font-size: 11px; padding: 3px 6px; }
+.hedit__empty { margin: 0; padding: 22px 0; color: var(--ink-3); }
+.hedit__foot { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px; margin-top: 18px; }
+.hedit__foot .btn { margin-left: -14px; }
+.hedit__foot-note { font-size: 12.5px; color: var(--ink-3); }
+.hedit__live { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+/* ---------- One row ---------- */
+.hedit__list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.hrow { position: relative; display: flex; align-items: center; gap: 10px; height: 60px; padding: 0 16px 0 4px; border-radius: var(--radius); background: var(--surface); box-shadow: inset 0 0 0 1px transparent; transition: transform 200ms var(--ease-out), background-color 160ms, box-shadow 320ms; scroll-margin: 170px 0 48px; }
+.hedit--settings .hrow { scroll-margin-top: 130px; }
+.hrow:hover { background: var(--surface-2); }
+.hrow:focus-within { box-shadow: inset 0 0 0 1px var(--line-2); }
+.hrow.is-flash { background: color-mix(in srgb, var(--accent) 13%, var(--surface)); box-shadow: inset 0 0 0 1.5px var(--accent); }
+
+/* A hidden row keeps its place: hollow where the others are solid, and says so in words. */
+.hrow.is-off { background: transparent; box-shadow: inset 0 0 0 1px var(--line); }
+.hrow.is-off:hover { background: rgba(255, 255, 255, 0.025); }
+.hrow.is-off:focus-within { box-shadow: inset 0 0 0 1px var(--line-2); }
+.hrow.is-off.is-flash { background: color-mix(in srgb, var(--accent) 9%, transparent); box-shadow: inset 0 0 0 1.5px var(--accent); }
+.hrow.is-off .hrow__strip { opacity: 0.32; }
+.hrow.is-off .hrow__title { color: var(--ink-3); }
+
+/* Held: above its neighbours, following the pointer with no easing of its own. */
+.hrow[data-lifted] { z-index: 3; background: var(--surface-hover); box-shadow: 0 18px 40px rgba(0, 0, 0, 0.55), inset 0 0 0 1px var(--line-2); }
+.hedit__list[data-dragging] .hrow[data-lifted] { transition: background-color 160ms, box-shadow 160ms; }
+[data-dragging], [data-dragging] * { cursor: grabbing !important; }
+.hedit__list[data-dragging] .hrow:not([data-lifted]):hover { background: var(--surface); }
+.hedit__list[data-dragging] .hrow.is-off:not([data-lifted]):hover { background: transparent; }
+
+.hrow__grip { flex: none; width: 32px; height: 44px; display: grid; place-items: center; border-radius: 8px; color: var(--ink-4); cursor: grab; touch-action: none; transition: color 140ms, background-color 140ms; }
+.hrow:hover .hrow__grip, .hrow:focus-within .hrow__grip { color: var(--ink-2); }
+.hrow__grip:hover, .hrow__grip[aria-expanded='true'] { color: var(--ink); background: rgba(255, 255, 255, 0.08); }
+.hrow__main { flex: 1; min-width: 0; align-self: stretch; display: flex; align-items: center; gap: 16px; cursor: pointer; }
+
+.hrow__strip { flex: none; display: flex; gap: 4px; width: 166px; height: 44px; overflow: hidden; }
+.hrow__tile { position: relative; flex: none; width: 30px; height: 44px; border-radius: 4px; overflow: hidden; background: rgba(255, 255, 255, 0.055); }
+.hrow__tile--wide { width: 78px; }
+.hrow__tile.is-empty { background: rgba(255, 255, 255, 0.028); }
+.hrow__tile-img { width: 100%; height: 100%; object-fit: cover; }
+.hrow__tile-mark { position: absolute; inset: 0; display: grid; place-items: center; font-size: 13px; font-weight: 700; color: var(--ink-4); }
+
+.hrow__text { flex: 1; min-width: 0; display: grid; gap: 2px; }
+.hrow__title { font-size: 15px; font-weight: 620; letter-spacing: -0.006em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hrow__name { width: min(100%, 440px); height: 26px; margin: -2px 0 -2px -8px; padding: 0 8px; border: 0; border-radius: 7px; outline: none; background: rgba(255, 255, 255, 0.08); box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--accent) 70%, transparent); font-size: 15px; font-weight: 620; letter-spacing: -0.006em; cursor: text; }
+.hrow__sub { display: flex; align-items: center; min-width: 0; font-size: 12.5px; color: var(--ink-3); white-space: nowrap; }
+.hrow__kind { display: inline-flex; align-items: center; gap: 6px; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.hrow__kind svg { flex: none; }
+.hrow__origin { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.hrow__origin::before { content: '·'; margin: 0 6px; }
+.hrow__flag { flex: none; margin-right: 10px; padding: 1px 7px; border-radius: 999px; background: rgba(255, 255, 255, 0.09); font-size: 11.5px; font-weight: 650; color: var(--ink-2); }
+.hrow__feeds { flex: none; color: var(--accent-strong); }
+
+.hrow__actions { flex: none; display: flex; gap: 2px; }
+.hrow__actions :where(.ibtn) { color: var(--ink-3); }
+.hrow > .switch { margin-left: 8px; }
+
+/* ---------- The same handle and the same drag in a collection's editor: its folders, and a folder's sources ---------- */
+.folder-row[data-bar], .source-list__item[data-bar] { position: relative; transition: transform 200ms var(--ease-out), background-color 160ms, box-shadow 160ms; }
+.folder-row[data-bar] { gap: 10px; }
+.folder-row[data-lifted], .source-list__item[data-lifted] { z-index: 3; border-radius: 10px; background: var(--surface-hover); box-shadow: 0 16px 36px rgba(0, 0, 0, 0.55), inset 0 0 0 1px var(--line-2); }
+[data-dragging] > .folder-row[data-lifted], [data-dragging] > .source-list__item[data-lifted] { transition: background-color 160ms, box-shadow 160ms; }
+.folder-row:hover .hrow__grip, .folder-row:focus-within .hrow__grip, .source-list__item:hover .hrow__grip, .source-list__item:focus-within .hrow__grip { color: var(--ink-2); }
+.source-list__item .hrow__grip { width: 26px; height: 34px; margin-left: -6px; }
+.source-list__item .hrow__name { height: 24px; margin: 0 0 0 -8px; font-size: 13.5px; font-weight: 600; }
+.source-list__hint { margin: 6px 0 0; }
+
+/* ---------- Add a row ---------- */
+.addrow { display: grid; gap: 14px; }
+.addrow__body { height: min(480px, 52vh); margin: 0 -8px; padding: 0 8px; overflow-y: auto; }
+.addrow__group + .addrow__group { margin-top: 20px; }
+.addrow__title { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; gap: 8px; margin: 0; padding: 4px 0 8px; background: var(--surface); font-size: 12px; font-weight: 650; letter-spacing: 0.12em; text-transform: uppercase; color: var(--ink-3); }
+.addrow__n { letter-spacing: 0; color: var(--ink-4); }
+.addrow__list { list-style: none; margin: 0; padding: 0; }
+.addrow__item { display: flex; align-items: center; gap: 16px; min-height: 58px; padding: 8px 0; border-top: 1px solid var(--line); }
+.addrow__text { flex: 1; min-width: 0; display: grid; gap: 1px; }
+.addrow__name { font-size: 14.5px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.addrow__detail { font-size: 12.5px; line-height: 1.45; color: var(--ink-3); }
+.addrow__action { flex: none; display: flex; align-items: center; gap: 8px; }
+.addrow__item--form { flex-direction: column; align-items: stretch; gap: 10px; padding-bottom: 14px; }
+.addrow__form { display: flex; align-items: flex-start; gap: 8px; flex-wrap: wrap; }
+.addrow__form .field { flex: 1 1 260px; }
+.addrow__form .field__box { height: 36px; }
+.addrow__form > .btn, .addrow__form > .segmented { margin-top: 2px; }
+.addrow__genre.select { min-width: 0; max-width: 168px; height: 32px; border-radius: 999px; font-size: 13px; }
+.addrow__state { font-size: 12.5px; color: var(--ink-3); }
+.addrow__state.is-missing { color: var(--warn); }
+.addrow__none { margin: 0; padding: 28px 0; color: var(--ink-3); }
+.addrow__said { flex: 1; min-width: 0; font-size: 13px; line-height: 1.45; color: var(--ink-3); }
+.addrow__said.is-done { color: var(--ink-2); }
+.addrow__tick { display: inline; vertical-align: -2px; margin-right: 4px; color: var(--accent-strong); }
+
+/* ---------- The banner's place on Home. Full width, the first row rises over its foot; as a
+   card it is set in from the window's edges and rounded, and the rows start under it. How the
+   banner itself looks in each style is Hero's own (its `variant`, screens/home/hero.css). ---------- */
+.home__banner--full + .home__rows { margin-top: -96px; padding-top: 0; }
+.home__banner--card + .home__rows { padding-top: 26px; }
+/* Held while the banner's titles are on their way: its size, nothing in it. */
+.home__banner-wait { background: linear-gradient(to bottom, rgba(255, 255, 255, 0.022), rgba(255, 255, 255, 0) 70%); }
+.home__banner--card .home__banner-wait { background: rgba(255, 255, 255, 0.022); }
+
+/* ---------- The way in, at the end of Home ---------- */
+.home__edit { display: flex; align-items: center; justify-content: center; gap: 6px; flex-wrap: wrap; padding: 34px var(--gutter) 0 calc(var(--sidebar-w) + var(--gutter) - 12px); }

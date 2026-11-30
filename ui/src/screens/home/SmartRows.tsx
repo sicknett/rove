@@ -1,20 +1,27 @@
 // Home's rows made from the profile's own history (recs/): Top picks, Because you watched,
-// Trending, the numbered Top 10s, New releases, the genre rows, Hidden gems and From your
-// watchlist. Ordinary rows of poster cards; what each shows is worked out in recs/engine.
+// Trending, the numbered Top 10s, New releases, the rows for the kinds of title it watches, the
+// people and film series it returns to, new seasons, films like a show it binged, what is on the
+// streaming services it has, Hidden gems, Worth a rewatch and From your watchlist. Most
+// are rows of poster cards; a few are drawn differently (wide cards with a reason each, one
+// spotlighted title) so the page has a rhythm. What each shows is worked out in recs/engine.
 
-import { memo, useCallback, useMemo } from 'react';
+import { memo, useCallback, useMemo, useState } from 'react';
 import { ThumbsDown } from 'lucide-react';
 import type { MetaPreview } from '../../addons/types';
+import { useReleasedOnly } from '../../library/released';
 import { PosterGrid } from '../../media/Grid';
 import { Row, RowRetry, useNearViewport } from '../../media/Row';
-import { PosterCard } from '../../media/cards';
+import { FeatureCard, PosterCard, Ranked } from '../../media/cards';
+import { useHomeLayout } from '../../state/homeLayout';
+import { Spotlight } from './Spotlight';
 import { tmdbImage } from '../../meta/tmdb';
 import { navigate } from '../../nav/router';
 import { useRecs } from '../../recs/engine';
-import { useSmartList, useSmartRow, useWatchlistRow } from '../../recs/hooks';
+import { useRewatchRow, useSmartList, useSmartRow, useWatchlistRow } from '../../recs/hooks';
 import { candidateKey, type Candidate } from '../../recs/rank';
-import { recipeFor, WATCHLIST_ROW } from '../../recs/recipes';
+import { recipeFor, REWATCH_ROW, WATCHLIST_ROW } from '../../recs/recipes';
 import { typeOf } from '../../recs/taste';
+import { useServerCards } from '../../servers/library';
 import { canonicalNow, useCanonicalId } from '../../tracking/idmap';
 import { Button, Empty, type MenuItem } from '../../ui/controls';
 import { toast } from '../../ui/toast';
@@ -34,8 +41,12 @@ function notInterested(c: Candidate) {
   toast.info(`${c.name} will not be recommended again`, { label: 'Undo', run: () => useRecs.getState().unhide(candidateKey(c)) });
 }
 
-/** A recommended title as a poster card. `rank` draws it as a place in a Top 10. */
-const SmartCard = memo(function SmartCard({ c, rank }: { c: Candidate; rank?: number }) {
+/**
+ * A recommended title as a card: a poster, or with `wide` a backdrop with its reason under it.
+ * `rank` draws a poster as a place in a Top 10. The reason the title is in the row goes with it,
+ * for the preview a poster opens into.
+ */
+const SmartCard = memo(function SmartCard({ c, rank, wide }: { c: Candidate; rank?: number; wide?: boolean }) {
   const type = typeOf(c.kind);
   // TMDB's id for the title, or its IMDb id once the id map knows it (what addons and history speak).
   const metaId = useCanonicalId(`tmdb:${c.id}`, type);
@@ -44,42 +55,59 @@ const SmartCard = memo(function SmartCard({ c, rank }: { c: Candidate; rank?: nu
     [metaId, type, c],
   );
   const menuExtra = useCallback((): RowMenu => ['divider', { label: 'Not interested', icon: <ThumbsDown size={16} />, onSelect: () => notInterested(c) }], [c]);
-  const card = <PosterCard title={title} menuExtra={menuExtra} />;
-  if (rank === undefined) return card;
-  return (
-    <div className="rank" role="group" aria-label={`Number ${rank}`}>
-      {card}
-      {/* Drawn before the card (styles.css `.rank__num`). Two figures for every place, so the row keeps one rhythm; the padding nought is dimmed. */}
-      <span className="rank__num" aria-hidden>
-        {rank < 10 && <span className="rank__zero">0</span>}
-        {rank}
-      </span>
-    </div>
-  );
+  if (wide) return <FeatureCard title={title} why={c.why} menuExtra={menuExtra} />;
+  const card = <PosterCard title={title} menuExtra={menuExtra} why={c.why} />;
+  return rank === undefined ? card : <Ranked rank={rank}>{card}</Ranked>;
 });
+
+/**
+ * How many of a row's titles are drawn: the row length set for Home at first, and that many more
+ * each time the row is scrolled near its end (as Home's catalog and list rows do). The rows with
+ * a number of their own (a Top 10, the rows of wide cards) draw what they have.
+ */
+function useRowLength(loaded: number, own: boolean) {
+  const length = useHomeLayout((s) => s.rowLength);
+  const [extra, setExtra] = useState(0);
+  const shown = own ? loaded : length + extra;
+  return { shown, onNearEnd: !own && shown < loaded ? () => setExtra((n) => n + length) : undefined };
+}
+
+const NO_TITLES: Candidate[] = [];
 
 /** What "See all" on a Top 10 is called: the list behind it is longer than ten. */
 const fullTitle = (title: string) => title.replace(/^Top 10 /, 'Top ');
 
 export function SmartRow({ rowKey, title, menu }: { rowKey: string; title: string; menu: () => RowMenu }) {
   if (rowKey === WATCHLIST_ROW.key) return <WatchlistRow title={title} menu={menu} />;
+  if (rowKey === REWATCH_ROW.key) return <RewatchRow title={title} menu={menu} />;
   return <RecipeRow rowKey={rowKey} title={title} menu={menu} />;
 }
 
 function RecipeRow({ rowKey, title, menu }: { rowKey: string; title: string; menu: () => RowMenu }) {
   const [ref, near] = useNearViewport<HTMLDivElement>();
   const row = useSmartRow(rowKey, near);
-  const chart = !!recipeFor(rowKey)?.chart;
+  // Without the titles that are not out yet, when Settings → Home layout says to leave those out.
+  const items = useReleasedOnly(row?.items ?? NO_TITLES);
+  const recipe = recipeFor(rowKey);
+  const chart = !!recipe?.chart;
+  const wide = recipe?.shape === 'wide';
+  // A row that often has nothing to show waits until it has something: no heading and
+  // placeholders that then go away again. Nor is there a heading over a row whose every title was left out.
+  const drawn = !!row && row.status !== 'none' && !(recipe?.quiet && row.status !== 'ready') && !(row.status === 'ready' && !items.length);
+  const { shown, onNearEnd } = useRowLength(items.length, chart || !!recipe?.shape);
   // The same element whatever the row shows: it is what tells that the row has come near the
   // screen. A row with nothing to show (no history for it, or too few titles) draws nothing in it.
   return (
     <div ref={ref}>
-      {row && row.status !== 'none' && (
+      {drawn && recipe?.shape === 'spotlight' && <Spotlight c={items[0]} title={title} menu={menu} near={near} onNotInterested={notInterested} />}
+      {drawn && recipe?.shape !== 'spotlight' && (
         <Row
           title={title}
           menu={menu}
-          className={chart ? 'row--top10' : ''}
+          shape={wide ? 'wide' : 'poster'}
+          className={chart ? 'row--top10' : wide ? 'row--feature' : ''}
           loading={row.status === 'pending'}
+          onNearEnd={onNearEnd}
           action={
             row.status === 'ready' ? (
               <button className="row__more" onClick={() => navigate({ name: 'catalog', addonId: SMART_SOURCE, type: 'all', catalogId: rowKey, title: chart ? fullTitle(title) : title })}>
@@ -89,8 +117,8 @@ function RecipeRow({ rowKey, title, menu }: { rowKey: string; title: string; men
           }
         >
           {row.status === 'error' && <RowRetry onRetry={() => useRecs.getState().retry(rowKey)}>TMDB did not answer.</RowRetry>}
-          {row.items.map((c, i) => (
-            <SmartCard key={candidateKey(c)} c={c} rank={chart ? i + 1 : undefined} />
+          {items.slice(0, shown).map((c, i) => (
+            <SmartCard key={candidateKey(c)} c={c} rank={chart ? i + 1 : undefined} wide={wide} />
           ))}
         </Row>
       )}
@@ -100,12 +128,30 @@ function RecipeRow({ rowKey, title, menu }: { rowKey: string; title: string; men
 
 /** The profile's own list, so its cards have the usual menu (Remove from Watchlist), not Not interested. */
 function WatchlistRow({ title, menu }: { title: string; menu: () => RowMenu }) {
-  const items = useWatchlistRow();
+  // As the media-server switches leave them ("only my servers' content", the servers' own artwork).
+  const items = useServerCards(useWatchlistRow());
   if (!items.length) return null;
   return (
     <Row title={title} menu={menu} action={<button className="row__more" onClick={() => navigate({ name: 'library', tab: 'watchlist' })}>See all</button>}>
       {items.map((i) => (
         <PosterCard key={`${i.type}:${i.metaId}`} title={{ metaId: i.metaId, type: i.type, name: i.name, poster: i.poster, background: i.background, logo: i.logo, year: i.year }} />
+      ))}
+    </Row>
+  );
+}
+
+/**
+ * The profile's own titles again: favourites and titles it watched more than once, long enough
+ * ago to be worth another look. Wide cards, each with its reason under it. Nothing to dismiss
+ * here: these are not suggestions from anywhere, and a title leaves when it is played.
+ */
+function RewatchRow({ title, menu }: { title: string; menu: () => RowMenu }) {
+  const items = useServerCards(useRewatchRow());
+  if (!items.length) return null;
+  return (
+    <Row title={title} menu={menu} shape="wide" className="row--feature">
+      {items.map((i) => (
+        <FeatureCard key={`${i.type}:${i.metaId}`} title={{ metaId: i.metaId, type: i.type, name: i.name, poster: i.poster, background: i.background, logo: i.logo, year: i.year }} why={i.why} />
       ))}
     </Row>
   );

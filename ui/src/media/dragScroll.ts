@@ -117,6 +117,9 @@ export function useDragScroll(ref: React.RefObject<HTMLElement | null>, { snap =
 
     const move = (e: PointerEvent) => {
       if (!held || e.pointerId !== pointer) return;
+      // The button was let go somewhere this strip did not hear of (outside it, before the drag
+      // had begun and taken the pointer): this is the pointer passing over, not a drag.
+      if (!(e.buttons & 1)) return up(e);
       const dx = e.clientX - startX;
       if (!dragging) {
         if (Math.abs(dx) < THRESHOLD) return;
@@ -138,6 +141,8 @@ export function useDragScroll(ref: React.RefObject<HTMLElement | null>, { snap =
       if (!held || e.pointerId !== pointer) return;
       held = false;
       el.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      window.removeEventListener('pointercancel', up);
       if (!dragging) {
         // A press that stopped a strip mid-glide, and was not a drag: it finishes coming to rest.
         if (el.classList.contains('is-dragging')) settle(el.scrollLeft);
@@ -165,6 +170,9 @@ export function useDragScroll(ref: React.RefObject<HTMLElement | null>, { snap =
       startLeft = el.scrollLeft;
       samples = [{ t: e.timeStamp, x: e.clientX }];
       el.addEventListener('pointermove', move);
+      // Let go anywhere, the press is over: a release outside the strip never reaches the strip.
+      window.addEventListener('pointerup', up);
+      window.addEventListener('pointercancel', up);
     };
 
     const click = (e: MouseEvent) => {
@@ -196,6 +204,8 @@ export function useDragScroll(ref: React.RefObject<HTMLElement | null>, { snap =
       el.removeEventListener('pointerup', up);
       el.removeEventListener('pointercancel', up);
       el.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      window.removeEventListener('pointercancel', up);
       el.removeEventListener('click', click, true);
       el.removeEventListener('dragstart', noDrag);
       el.removeEventListener('wheel', wheel);

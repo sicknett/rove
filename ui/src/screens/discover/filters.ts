@@ -10,6 +10,7 @@ import type { DiscoverFilters, Route } from '../../nav/router';
 import type { CollectionSource } from '../../state/collections';
 import { genreName, genresForKind, genresOf, KID_GENRE, type Kind } from '../shared/genres';
 import type { TitleHit } from '../shared/hits';
+import { decadeFilters, FIRST_DECADE, keywordName, themeFilters, themesFor, type Theme } from '../shared/themes';
 
 export type { DiscoverFilters };
 
@@ -29,7 +30,8 @@ const numbers = (v: unknown): number[] =>
  * Any filter set in its one written form: only what narrows, nothing out of range, lists sorted,
  * the keys always in the same order. Two sets that ask for the same thing come out identical, so
  * they are the same route and the same cached answer. What cannot apply is dropped: a genre the
- * kind does not have, a running time for shows, providers without a country to look them up in.
+ * kind does not have, a running time for shows, providers without a country to look them up in,
+ * a genre or keyword that is asked for and ruled out at once (asking wins).
  */
 export function normalize(input: DiscoverFilters | null | undefined): DiscoverFilters {
   const f = input ?? {};
@@ -39,6 +41,14 @@ export function normalize(input: DiscoverFilters | null | undefined): DiscoverFi
   const known = new Set(genresOf(kind).map((g) => g.id));
   const genres = numbers(f.genres).filter((g) => known.has(g));
   if (genres.length) out.genres = genres;
+  const notGenres = numbers(f.notGenres).filter((g) => known.has(g) && !genres.includes(g));
+  if (notGenres.length) out.notGenres = notGenres;
+  const keywords = numbers(f.keywords);
+  if (keywords.length) out.keywords = keywords;
+  // One keyword is "any of" and "all of" at once: the plain form stands for both.
+  if (keywords.length > 1 && f.keywordsAll === true) out.keywordsAll = true;
+  const notKeywords = numbers(f.notKeywords).filter((k) => !keywords.includes(k));
+  if (notKeywords.length) out.notKeywords = notKeywords;
   const recent = whole(f.recent, 1, 3650);
   if (recent) out.recent = recent;
   else {
@@ -96,10 +106,13 @@ export function discoverRoute(filters: DiscoverFilters | null | undefined, rest:
   return route;
 }
 
-/** The same filters for the other kind: genres carried over where shows and movies share them. */
+/**
+ * The same filters for the other kind: genres carried over where shows and movies share them
+ * (those ruled out as well). Keywords are the same numbers for both and stay as they are.
+ */
 export function withKind(f: DiscoverFilters, kind: Kind): DiscoverFilters {
   if (kindOf(f) === kind) return normalize(f);
-  return normalize({ ...f, kind: kind === 'tv' ? 'tv' : undefined, genres: genresForKind(f.genres ?? [], kind) });
+  return normalize({ ...f, kind: kind === 'tv' ? 'tv' : undefined, genres: genresForKind(f.genres ?? [], kind), notGenres: genresForKind(f.notGenres ?? [], kind) });
 }
 
 // ---------- The TMDB source ----------
@@ -140,6 +153,13 @@ export function toSource(input: DiscoverFilters | null | undefined, opts: Source
   const filters: Record<string, string | number> = {};
   const genres = opts.kids ? [...new Set([...(f.genres ?? []), KID_GENRE[kind]])].sort((a, b) => a - b) : f.genres ?? [];
   if (genres.length) filters.withGenres = genres.join(',');
+  // TMDB reads a comma as "and" and a bar as "or" where titles are asked for, and rules out a
+  // title that has any one of a list it is told to leave out. A Kids profile's own genre is
+  // never ruled out: that would leave it nothing at all.
+  const notGenres = (f.notGenres ?? []).filter((g) => !genres.includes(g));
+  if (notGenres.length) filters.withoutGenres = notGenres.join(',');
+  if (f.keywords?.length) filters.withKeywords = f.keywords.join(f.keywordsAll ? ',' : '|');
+  if (f.notKeywords?.length) filters.withoutKeywords = f.notKeywords.join(',');
   if (f.recent) {
     filters.releaseDateGte = `today-${f.recent}d`;
     filters.releaseDateLte = 'today';
@@ -294,22 +314,61 @@ export function votesLabel(f: DiscoverFilters): string | undefined {
 export interface Names {
   /** A watch provider's name, when its list has arrived. */
   provider?: (id: number) => string | undefined;
+  /** A keyword's name. The ones the themes use are known without asking (shared/themes.ts). */
+  keyword?: (id: number) => string | undefined;
 }
 
 export interface FilterChip {
   key: string;
   label: string;
+  /** The whole of it, when the label is cut short. */
+  title?: string;
   /** The filters with this one taken away. */
   without: DiscoverFilters;
 }
 
-/** Every filter in force as something that can be taken away by itself. Sorting is not one. */
+/** "a", "a or b", "a, b or c". */
+const anyOf = (words: string[]) => (words.length > 1 ? `${words.slice(0, -1).join(', ')} or ${words[words.length - 1]}` : words[0] ?? '');
+
+/** A keyword in words: its name where it is known, its number where it is not. */
+const keywordWord = (names: Names) => (id: number) => names.keyword?.(id) ?? keywordName(id) ?? `keyword ${id}`;
+
+/** How many keywords of an "any of" list a chip names before it says "or 3 more". */
+const KEYWORDS_NAMED = 2;
+
+/**
+ * The keywords a title has to carry, in words. With "any of them" the list is one condition
+ * ("Tagged zombie or zombie apocalypse"): taking one keyword out of it would narrow the results,
+ * and a chip only ever widens them, so the list is one chip. A long list names its first few.
+ */
+export function keywordsLabel(f: DiscoverFilters, names: Names = {}): { label: string; title?: string } | undefined {
+  const ids = f.keywords ?? [];
+  if (!ids.length) return undefined;
+  const words = ids.map(keywordWord(names));
+  const full = `Tagged ${anyOf(words)}`;
+  if (words.length <= KEYWORDS_NAMED + 1) return { label: full };
+  return { label: `Tagged ${words.slice(0, KEYWORDS_NAMED).join(', ')} or ${words.length - KEYWORDS_NAMED} more`, title: full };
+}
+
+/**
+ * Every filter in force as something that can be taken away by itself. Sorting is not one.
+ * Taking a chip away always widens what is found: so each genre or keyword that is required or
+ * ruled out is a chip of its own, and keywords of which any one will do are one chip together.
+ */
 export function activeChips(input: DiscoverFilters, names: Names = {}): FilterChip[] {
   const f = normalize(input);
   const kind = kindOf(f);
   const drop = (patch: DiscoverFilters) => normalize({ ...f, ...patch });
+  const keyword = keywordWord(names);
   const chips: FilterChip[] = [];
   for (const g of f.genres ?? []) chips.push({ key: `g${g}`, label: genreName(kind, g) ?? `Genre ${g}`, without: drop({ genres: f.genres!.filter((x) => x !== g) }) });
+  for (const g of f.notGenres ?? []) chips.push({ key: `ng${g}`, label: `Not ${genreName(kind, g) ?? `genre ${g}`}`, without: drop({ notGenres: f.notGenres!.filter((x) => x !== g) }) });
+  if (f.keywordsAll) for (const k of f.keywords ?? []) chips.push({ key: `k${k}`, label: `Tagged ${keyword(k)}`, without: drop({ keywords: f.keywords!.filter((x) => x !== k) }) });
+  else {
+    const tagged = keywordsLabel(f, names);
+    if (tagged) chips.push({ key: 'keywords', ...tagged, without: drop({ keywords: undefined, keywordsAll: undefined }) });
+  }
+  for (const k of f.notKeywords ?? []) chips.push({ key: `nk${k}`, label: `Not tagged ${keyword(k)}`, without: drop({ notKeywords: f.notKeywords!.filter((x) => x !== k) }) });
   const when = whenLabel(f);
   if (when) chips.push({ key: 'when', label: when, without: drop({ from: undefined, to: undefined, recent: undefined }) });
   const rating = ratingLabel(f);
@@ -334,11 +393,16 @@ export function describe(input: DiscoverFilters, names: Names = {}): string {
   const what = kind === 'tv' ? 'shows' : 'movies';
   const providers = (f.providers ?? []).map((p) => names.provider?.(p)).filter((n): n is string => !!n);
   const on = providers.length ? `on ${providers.length > 2 ? `${providers.slice(0, -1).join(', ')} or ${providers[providers.length - 1]}` : providers.join(' or ')}` : undefined;
+  // A theme is known by its name, and a decade by its years: the filters behind either say less.
+  const browsed = browseTitle(f);
+  if (browsed) return [browsed, capital(what), on].filter(Boolean).join(' · ');
   const preset = activePreset(f);
   if (preset) return [preset.name, capital(what), on].filter(Boolean).join(' · ');
   const genres = (f.genres ?? []).map((g) => genreName(kind, g)).filter((n): n is string => !!n);
   const head = [f.sort ? SORT_WORD[f.sort] : genres.length ? undefined : 'Popular', genres.join(' & ') || undefined, what].filter(Boolean).join(' ');
-  const tail = [whenLabel(f), ratingLabel(f)?.toLowerCase(), lengthLabel(f)?.toLowerCase(), votesLabel(f)?.toLowerCase(), f.language ? `in ${languageName(f.language)}` : undefined, on];
+  const not = (f.notGenres ?? []).map((g) => genreName(kind, g)).filter((n): n is string => !!n);
+  const tagged = f.keywordsAll ? `tagged ${f.keywords!.map(keywordWord(names)).join(' and ')}` : keywordsLabel(f, names)?.label.toLowerCase();
+  const tail = [not.length ? `not ${anyOf(not)}` : undefined, tagged, whenLabel(f), ratingLabel(f)?.toLowerCase(), lengthLabel(f)?.toLowerCase(), votesLabel(f)?.toLowerCase(), f.language ? `in ${languageName(f.language)}` : undefined, on];
   return [capital(head), ...tail].filter(Boolean).join(' · ');
 }
 
@@ -393,6 +457,37 @@ export function activePreset(input: DiscoverFilters): Preset | undefined {
   const f = normalize(input);
   const bare = JSON.stringify(normalize({ ...f, providers: undefined, region: undefined }));
   return presetsFor(kindOf(f)).find((p) => JSON.stringify(applyPreset({ kind: f.kind }, p)) === bare);
+}
+
+// ---------- Themes and decades (Search's tiles) ----------
+
+/** The filters with what a theme, a decade or a starting point leaves open taken off: where to watch, and the order. */
+const bare = (f: DiscoverFilters) => JSON.stringify(normalize({ ...f, providers: undefined, region: undefined, sort: undefined }));
+
+/**
+ * The theme the filters amount to, where to watch and the order aside: the one whose tile leads
+ * to them. It is worked out from the filters and not carried beside them, so the page is the
+ * theme's for exactly as long as it shows the theme's titles.
+ */
+export function activeTheme(input: DiscoverFilters): Theme | undefined {
+  const f = normalize(input);
+  const kind = kindOf(f);
+  const now = bare(f);
+  return themesFor(kind).find((t) => bare(themeFilters(t, kind)!) === now);
+}
+
+/** The decade the filters amount to in the same way, as its first year. */
+export function activeDecade(input: DiscoverFilters): number | undefined {
+  const f = normalize(input);
+  const d = f.from;
+  if (!d || d % 10 !== 0 || d < FIRST_DECADE) return undefined;
+  return bare(decadeFilters(d, kindOf(f))) === bare(f) ? d : undefined;
+}
+
+/** What a page of Discover is called when its filters are a theme's or a decade's: "Mind games", "The 1980s". */
+export function browseTitle(input: DiscoverFilters): string | undefined {
+  const decade = activeDecade(input);
+  return activeTheme(input)?.name ?? (decade ? `The ${decade}s` : undefined);
 }
 
 // ---------- Where to watch ----------

@@ -1,33 +1,26 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const routes: [RegExp, () => { status?: number; body: unknown }][] = [];
-const calls: { url: string; method?: string; headers?: Record<string, string>; body?: unknown }[] = [];
+vi.mock('../lib/native', async () => (await import('./testkit')).nativeMock);
 
-vi.mock('../lib/native', () => ({
-  NetworkError: class extends Error {},
-  docs: { read: vi.fn(async () => ({ id: 'rove-test-device' })), write: vi.fn(async () => undefined) },
-  secrets: { read: vi.fn(async () => null), write: vi.fn(async () => undefined) },
-  nativeFetch: vi.fn(async (req: { url: string; method?: string; headers?: Record<string, string>; body?: string }) => {
-    calls.push({ url: req.url, method: req.method, headers: req.headers, body: req.body ? JSON.parse(req.body) : undefined });
-    const hit = routes.find(([re]) => re.test(req.url));
-    const r = hit ? hit[1]() : { status: 404, body: {} };
-    return { status: r.status ?? 200, url: req.url, headers: {}, body: JSON.stringify(r.body) };
-  }),
-}));
-
+const { calls, resetKit, routes, saved } = await import('./testkit');
 const { jellyfinAdapter } = await import('./jellyfin');
 const { plexAdapter } = await import('./plex');
-const { serverStreams, serverAsAddon } = await import('./index');
-const { useServers } = await import('./store');
+const { serverStreams, serverAsAddon, serversFor } = await import('./index');
+const { sameServer, usedByProfile, useServers } = await import('./store');
+const { useProfiles } = await import('../state/profiles');
+type MediaServer = import('./types').MediaServer;
 
 const jf = { id: 'j1', kind: 'jellyfin' as const, name: 'Den', url: 'http://nas:8096', token: 'T', userId: 'U', enabled: true, addedAt: 1 };
 const emby = { ...jf, id: 'e1', kind: 'emby' as const, name: 'Emby' };
 const plex = { id: 'p1', kind: 'plex' as const, name: 'Plex', url: 'http://nas:32400', token: 'PT', enabled: true, addedAt: 1 };
 
+/** The saved servers, all of them for every profile. */
+const seed = (...servers: MediaServer[]) => useServers.setState({ all: servers, servers, loaded: true, status: {}, checking: {} });
+
 beforeEach(() => {
-  routes.length = 0;
-  calls.length = 0;
-  useServers.setState({ servers: [jf, emby, plex], loaded: true });
+  resetKit();
+  useProfiles.setState({ loaded: true, activeId: null, profiles: [] });
+  seed(jf, emby, plex);
 });
 
 describe('Jellyfin', () => {
@@ -118,7 +111,7 @@ describe('the server list', () => {
   });
 
   it('knows a Plex server by its machine id, whatever address it was reached at', () => {
-    useServers.setState({ servers: [{ ...plex, machineId: 'M1' }], loaded: true });
+    seed({ ...plex, machineId: 'M1' });
     const again = useServers.getState().add({ kind: 'plex', name: 'Plex', url: 'https://remote.example:32400', token: 'PT2', machineId: 'M1' });
     expect(again.id).toBe('p1');
     expect(useServers.getState().servers).toHaveLength(1);
@@ -129,10 +122,7 @@ describe('the server list', () => {
   });
 
   it('looks for a Plex server at its other addresses when the saved one stops answering', async () => {
-    useServers.setState({
-      servers: [{ ...plex, url: 'http://old:32400', machineId: 'M1', connections: [{ uri: 'http://old:32400', local: true, relay: false }, { uri: 'http://new:32400', local: false, relay: false }] }],
-      loaded: true,
-    });
+    seed({ ...plex, url: 'http://old:32400', machineId: 'M1', connections: [{ uri: 'http://old:32400', local: true, relay: false }, { uri: 'http://new:32400', local: false, relay: false }] });
     routes.push(
       [/^http:\/\/old:32400/, () => ({ status: 503, body: {} })],
       [/plex\.tv\/api\/v2\/resources/, () => ({ status: 401, body: {} })],
@@ -151,6 +141,104 @@ describe('servers as catalog sources', () => {
     const a = serverAsAddon({ ...jf, libraries: [{ id: 'L', name: 'Movies', type: 'movie' }] });
     expect(a.manifest.catalogs.map((c) => c.id)).toEqual(['resume', 'recent', 'lib_L', 'search']);
     expect(a.manifest.catalogs.find((c) => c.id === 'search')?.showInHome).toBe(false);
+  });
+});
+
+describe('several servers side by side', () => {
+  const attic: MediaServer = { ...jf, id: 'j9', name: 'Attic', url: 'http://attic:8096', token: 'T9', userId: 'U9' };
+  const film = (id: string) => ({ body: { Items: [{ Id: id, Name: 'Film', Type: 'Movie', ProviderIds: { Imdb: 'tt500' } }] } });
+  const sources = (item: string) => ({ body: { Id: item, Name: 'Film', Type: 'Movie', MediaSources: [{ Id: `ms-${item}`, Size: 1024 ** 3, MediaStreams: [{ Type: 'Video', Codec: 'h264', Width: 1920, Height: 1080 }] }] } });
+
+  it('asks every server that is switched on for a title, and none that is switched off', () => {
+    seed(jf, attic, { ...emby, enabled: false }, plex);
+    expect(serversFor('tt500').map((s) => s.id)).toEqual(['j1', 'j9', 'p1']);
+    // A server's own item is asked of that server only.
+    expect(serversFor('srv:j9:abc').map((s) => s.id)).toEqual(['j9']);
+    expect(serversFor('srv:e1:abc')).toEqual([]);
+    expect(serverAsAddon({ ...emby, enabled: false }).enabled).toBe(false);
+  });
+
+  it('offers a title that is on two servers of the same kind as a source from each, each with its own token in the play link', async () => {
+    const den = { ...jf, id: 'j8' };
+    seed(den, attic);
+    routes.push([/nas:8096\/Items\?.*Fields=ProviderIds/, () => film('a')], [/attic:8096\/Items\?.*Fields=ProviderIds/, () => film('b')], [/nas:8096\/Items\/a\?/, () => sources('a')], [/attic:8096\/Items\/b\?/, () => sources('b')]);
+    const found = (await Promise.all(serversFor('tt500').map((s) => serverStreams(s, 'movie', 'tt500')))).flat();
+    expect(found.map((s) => [s.addonId, s.addonName, s.url])).toEqual([
+      ['server:j8', 'Den', 'http://nas:8096/Videos/a/stream?static=true&mediaSourceId=ms-a&ApiKey=T'],
+      ['server:j9', 'Attic', 'http://attic:8096/Videos/b/stream?static=true&mediaSourceId=ms-b&ApiKey=T9'],
+    ]);
+    // Each report goes back to the server the source came from.
+    expect(found.map((s) => s.behaviorHints?.serverId)).toEqual(['j8', 'j9']);
+  });
+
+  it('keeps two people’s sign-ins to one server apart, and takes the same person’s again as the same', () => {
+    const base = { kind: 'jellyfin' as const, url: 'http://nas:8096', token: 'x' };
+    expect(sameServer({ ...base, userId: 'U' }, { ...base, userId: 'U' })).toBe(true);
+    expect(sameServer({ ...base, userId: 'U' }, { ...base, userId: 'OTHER' })).toBe(false);
+    // The same server reached at another of its addresses is still that server.
+    expect(sameServer({ ...base, userId: 'U', localUrl: 'http://nas:8096', remoteUrl: 'https://media.example.com' }, { ...base, url: 'https://media.example.com', userId: 'U' })).toBe(true);
+    expect(sameServer({ ...base, userId: 'U', machineId: 'S1' }, { ...base, url: 'http://elsewhere', userId: 'U', machineId: 'S1' })).toBe(true);
+    expect(sameServer({ ...base, userId: 'U', machineId: 'S1' }, { ...base, userId: 'U', machineId: 'S2' })).toBe(false);
+    // Plex: one machine, two accounts.
+    const p = { kind: 'plex' as const, url: 'http://nas:32400', token: 'x', machineId: 'M1' };
+    expect(sameServer({ ...p, userId: '1' }, { ...p, userId: '2' })).toBe(false);
+    expect(sameServer({ ...p, userId: '1' }, { ...p, url: 'https://remote', userId: '1' })).toBe(true);
+    // Saved before accounts were told apart: the next sign-in takes its place.
+    expect(sameServer(p, { ...p, userId: '2' })).toBe(true);
+    // Came with a shared setup, without its sign-in: the first sign-in takes its place.
+    expect(sameServer({ ...base, token: '' }, { ...base, userId: 'ANY' })).toBe(true);
+    expect(sameServer({ ...base, kind: 'emby' }, { ...base })).toBe(false);
+  });
+
+  it('adds a second account on the same server as a second sign-in, and updates the first in place when it signs in again', () => {
+    seed(jf);
+    const second = useServers.getState().add({ kind: 'jellyfin', name: 'Den', url: 'http://nas:8096', token: 'T2', userId: 'KID', userName: 'kid', profiles: ['p2'] });
+    expect(second.id).not.toBe('j1');
+    expect(useServers.getState().all.map((s) => [s.id, s.userId])).toEqual([['j1', 'U'], [second.id, 'KID']]);
+    // What was chosen for a server stays when its person signs in again.
+    useServers.getState().update('j1', { trackOnly: true, homeRow: true, profiles: ['p1'] });
+    const again = useServers.getState().add({ kind: 'jellyfin', name: 'Den', url: 'http://nas:8096', token: 'T3', userId: 'U' });
+    expect(again).toMatchObject({ id: 'j1', token: 'T3', trackOnly: true, homeRow: true, profiles: ['p1'] });
+    expect(useServers.getState().all).toHaveLength(2);
+  });
+
+  it('gives each profile the sign-ins that are for it', () => {
+    const profiles = [{ id: 'p1', name: 'Me', color: '#fff', createdAt: 1 }, { id: 'p2', name: 'Kid', color: '#000', createdAt: 2 }];
+    const mine: MediaServer = { ...jf, id: 'mine', profiles: ['p1'] };
+    const kids: MediaServer = { ...jf, id: 'kids', userId: 'KID', token: 'TK', profiles: ['p2'] };
+    const everyone: MediaServer = { ...plex, id: 'all' };
+    useProfiles.setState({ profiles, activeId: 'p1' });
+    useServers.setState({ all: [mine, kids, everyone], servers: [mine, everyone], status: {}, checking: {} });
+    expect(serversFor('tt1').map((s) => s.id)).toEqual(['mine', 'all']);
+    // Another profile is opened: its own account on the same server is the one in use.
+    useProfiles.setState({ activeId: 'p2' });
+    expect(useServers.getState().servers.map((s) => s.id)).toEqual(['kids', 'all']);
+    expect(serversFor('tt1').map((s) => [s.id, s.token])).toEqual([['kids', 'TK'], ['all', 'PT']]);
+    // Every saved server stays saved, whoever is watching.
+    expect(useServers.getState().all).toHaveLength(3);
+    // The picker (no profile open): only what is for everyone.
+    useProfiles.setState({ activeId: null });
+    expect(useServers.getState().servers.map((s) => s.id)).toEqual(['all']);
+    // A sign-in limited to a profile that was deleted is nobody's, so it is everybody's again.
+    expect(usedByProfile({ profiles: ['gone'] }, 'p1', ['p1', 'p2'])).toBe(true);
+    expect(usedByProfile({ profiles: ['p2'] }, 'p1', ['p1', 'p2'])).toBe(false);
+    expect(usedByProfile({}, null, [])).toBe(true);
+  });
+
+  it('saves every server, not just the open profile’s, and nothing but the secrets file holds a token', async () => {
+    const profiles = [{ id: 'p1', name: 'Me', color: '#fff', createdAt: 1 }, { id: 'p2', name: 'Kid', color: '#000', createdAt: 2 }];
+    useProfiles.setState({ profiles, activeId: 'p1' });
+    seed({ ...jf, profiles: ['p2'] }, plex);
+    useServers.getState().update('p1', { name: 'Lounge' });
+    await Promise.resolve();
+    expect((saved.get('secret:servers') as { servers: MediaServer[] }).servers.map((s) => s.id)).toEqual(['j1', 'p1']);
+    expect([...saved.keys()].filter((k) => k.startsWith('doc:') && JSON.stringify(saved.get(k)).includes('PT'))).toEqual([]);
+  });
+
+  it('leaves the search catalog out when media servers are not to be searched', () => {
+    const withLib = { ...jf, libraries: [{ id: 'L', name: 'Movies', type: 'movie' as const }] };
+    expect(serverAsAddon(withLib, { search: false }).manifest.catalogs.map((c) => c.id)).toEqual(['resume', 'recent', 'lib_L']);
+    expect(serverAsAddon(withLib, { search: true }).manifest.catalogs.map((c) => c.id)).toContain('search');
   });
 });
 

@@ -4,7 +4,7 @@
 import { watchKey } from '../../addons/ids';
 import type { ProgressEntry, WatchedEntry } from '../../state/history';
 import { idsFor, metaIdFromIds, SCROBBLE_CAP_PERCENT, timeOf, tmdbFromIds, trackerFetch } from '../http';
-import { TrackerError, type PullResult, type TitleRef, type TrackerAccount, type TrackerAdapter, type WatchlistEntry } from '../types';
+import { TrackerError, type DroppedEntry, type PullResult, type TitleRef, type TrackerAccount, type TrackerAdapter, type WatchlistEntry } from '../types';
 
 const API = 'https://api.simkl.com';
 export const SIMKL_CLIENT_ID = (import.meta.env.VITE_SIMKL_CLIENT_ID as string | undefined)?.trim() || '';
@@ -109,6 +109,63 @@ interface Playback {
 
 const playbackIds = new Map<string, number>();
 
+/** The watch key of a paused position, or null for a title with no id ROVE can use. */
+function playbackKey(p: Playback): string | null {
+  const isMovie = p.type === 'movie';
+  const metaId = metaIdFromIds((isMovie ? p.movie : p.show ?? p.anime)?.ids);
+  return metaId ? watchKey(metaId, isMovie ? undefined : p.episode?.season, isMovie ? undefined : p.episode?.number) : null;
+}
+
+/**
+ * Simkl's own "last changed" stamp from the last whole pull of an account, and how much that pull
+ * held. Simkl asks apps not to download the library on a timer (an app that does can lose its
+ * app id): `/sync/activities` says cheaply whether anything changed since, and only then is the
+ * library read again. Kept for this run only, so every start reads it once.
+ */
+let lastPull: { token: string; stamp: string; counts: { resume: number; watched: number } } | null = null;
+/** Counts account changes, so a pull that was under way during one is not remembered as read. */
+let epoch = 0;
+
+/** Forgets what was read for the account before (another profile or account, or none, from here on). */
+export function resetSimklCaches() {
+  playbackIds.clear();
+  lastPull = null;
+  epoch++;
+}
+
+/** The newest change anywhere in the account, as Simkl stamps it. Null when it cannot be read. */
+async function activityStamp(account: TrackerAccount): Promise<string | null> {
+  try {
+    const { data } = await call<{ all?: unknown }>(account, 'GET', '/sync/activities');
+    return typeof data?.all === 'string' && data.all ? data.all : null;
+  } catch (e) {
+    // A sign-in that no longer works has to surface; anything else just means "read it all".
+    if (e instanceof TrackerError && e.kind === 'unauthorized') throw e;
+    return null;
+  }
+}
+
+/**
+ * The whole library. Simkl leaves the episodes out of shows it files as Completed (and Dropped)
+ * unless asked: without them a finished show would arrive with no watched episode at all, and
+ * the marks kept here would be taken for removed. `whole` is false when the account is too large
+ * for one answer with every episode in it: then only the episodes recorded one by one arrive.
+ */
+async function allItems(account: TrackerAccount): Promise<{ data: AllItems; whole: boolean }> {
+  const ask = async (episodes: 'yes' | 'original') => {
+    const { data } = await call<AllItems | null>(account, 'GET', '/sync/all-items/', undefined, { extended: 'full', episode_watched_at: 'yes', include_all_episodes: episodes });
+    // An empty library is `{}`. No body at all is a failed read, not an empty library.
+    if (!data || typeof data !== 'object' || Array.isArray(data)) throw new TrackerError('retry', 'Simkl sent an answer that could not be read.');
+    return data;
+  };
+  try {
+    return { data: await ask('yes'), whole: true };
+  } catch (e) {
+    if (!(e instanceof TrackerError && e.kind === 'rejected' && e.status === 400)) throw e;
+    return { data: await ask('original'), whole: false };
+  }
+}
+
 function itemBody(t: { metaId: string; type: 'movie' | 'series'; season?: number; episode?: number; tmdbId?: number }) {
   const ids = idsFor(t.metaId, t.tmdbId);
   if (!ids.imdb && !ids.tmdb) return null;
@@ -128,27 +185,41 @@ function historyBody(t: { metaId: string; type: 'movie' | 'series'; season?: num
 export const simklAdapter: TrackerAdapter = {
   id: 'simkl',
   name: 'Simkl',
+  reset: resetSimklCaches,
 
   async pull(account) {
-    const [all, playback] = await Promise.all([
-      call<AllItems>(account, 'GET', '/sync/all-items/', undefined, { extended: 'full', episode_watched_at: 'yes' }),
+    // Nothing changed on Simkl since the last whole pull: nothing to read. Every part is marked
+    // incomplete, so the sync merges nothing in and removes nothing.
+    const began = epoch;
+    const stamp = await activityStamp(account);
+    if (stamp && lastPull && lastPull.token === account.accessToken && lastPull.stamp === stamp) {
+      return { progress: [], watched: [], counts: lastPull.counts, incomplete: ['progress', 'watched', 'watchlist', 'dropped'] };
+    }
+    const [items, playback] = await Promise.all([
+      allItems(account),
       // Without the playback list the rest still syncs; local resume points are then left alone.
       call<Playback[]>(account, 'GET', '/sync/playback').catch(() => null),
     ]);
+    const all = items.data;
     const incomplete: NonNullable<PullResult['incomplete']> = [];
     if (!Array.isArray(playback?.data)) incomplete.push('progress');
+    if (!items.whole) incomplete.push('watched');
     const watched: WatchedEntry[] = [];
     const watchlist: WatchlistEntry[] = [];
-    for (const m of all.data?.movies ?? []) {
+    // Simkl files a show the viewer gave up on under Dropped (for a film the same list means "not
+    // interested", which is something else and is left alone).
+    const dropped: DroppedEntry[] = [];
+    for (const m of all.movies ?? []) {
       const metaId = metaIdFromIds(m.movie.ids);
       if (!metaId) continue;
       if (m.status === 'completed') watched.push({ key: metaId, metaId, type: 'movie', at: timeOf(m.last_watched_at), tmdbId: tmdbFromIds(m.movie.ids), synced: true });
       if (m.status === 'plantowatch') watchlist.push({ metaId, type: 'movie', name: m.movie.title, year: m.movie.year ? String(m.movie.year) : undefined, tmdbId: tmdbFromIds(m.movie.ids), addedAt: timeOf(m.added_to_watchlist_at) || undefined });
     }
-    for (const s of [...(all.data?.shows ?? []), ...(all.data?.anime ?? [])]) {
+    for (const s of [...(all.shows ?? []), ...(all.anime ?? [])]) {
       const metaId = metaIdFromIds(s.show.ids);
       if (!metaId) continue;
       if (s.status === 'plantowatch') watchlist.push({ metaId, type: 'series', name: s.show.title, year: s.show.year ? String(s.show.year) : undefined, tmdbId: tmdbFromIds(s.show.ids), addedAt: timeOf(s.added_to_watchlist_at) || undefined });
+      if (s.status === 'dropped') dropped.push({ metaId, type: 'series', name: s.show.title, tmdbId: tmdbFromIds(s.show.ids) });
       for (const season of s.seasons ?? [])
         for (const ep of season.episodes) {
           watched.push({ key: watchKey(metaId, season.number, ep.number), metaId, type: 'series', season: season.number, episode: ep.number, at: timeOf(ep.watched_at ?? s.last_watched_at), tmdbId: tmdbFromIds(s.show.ids), synced: true });
@@ -182,7 +253,10 @@ export const simklAdapter: TrackerAdapter = {
         synced: true,
       });
     }
-    return { progress, watched, watchlist, counts: { resume: progress.length, watched: watched.length }, incomplete, resumeCap: SCROBBLE_CAP_PERCENT / 100 };
+    const counts = { resume: progress.length, watched: watched.length };
+    // Only a pull that read everything stands in for the next ones.
+    if (began === epoch) lastPull = stamp && !incomplete.length && account.accessToken ? { token: account.accessToken, stamp, counts } : null;
+    return { progress, watched, watchlist, dropped, counts, incomplete, resumeCap: SCROBBLE_CAP_PERCENT / 100 };
   },
 
   async push(account, op, h) {
@@ -211,21 +285,58 @@ export const simklAdapter: TrackerAdapter = {
       await call(account, 'POST', '/sync/history/remove', b);
       return 'synced';
     }
-    const pid = playbackIds.get(op.key);
+    let pid = playbackIds.get(op.key);
+    if (!pid) {
+      // A position sent during this run has no id here until the next pull, and removing a
+      // title from Continue Watching usually comes right after stopping it: ask for the ids now.
+      const { data } = await call<Playback[]>(account, 'GET', '/sync/playback');
+      for (const p of Array.isArray(data) ? data : []) {
+        const key = playbackKey(p);
+        if (key) playbackIds.set(key, p.id);
+      }
+      pid = playbackIds.get(op.key);
+    }
     if (!pid) return 'skip';
-    await call(account, 'DELETE', `/sync/playback/${pid}`).catch(() => undefined);
+    await call(account, 'DELETE', `/sync/playback/${pid}`).catch((e) => {
+      // Gone already is as good as removed; a request that did not get through is tried again.
+      if (!(e instanceof TrackerError && e.kind === 'rejected')) throw e;
+    });
     playbackIds.delete(op.key);
     return 'synced';
   },
 
   async watchlistAdd(account, t: TitleRef) {
     const ids = idsFor(t.metaId, t.tmdbId);
-    await call(account, 'POST', '/sync/add-to-list', { to: 'plantowatch', ...(t.type === 'movie' ? { movies: [{ ids }] } : { shows: [{ ids }] }) });
+    if (!ids.imdb && !ids.tmdb) return 'skip';
+    // The list is named on each item: Simkl refuses a request that names it only once at the top.
+    const item = { to: 'plantowatch', ids };
+    await call(account, 'POST', '/sync/add-to-list', t.type === 'movie' ? { movies: [item] } : { shows: [item] });
   },
 
-  async watchlistRemove(account, t: TitleRef) {
+  async watchlistRemove(account, t: TitleRef, h) {
     const ids = idsFor(t.metaId, t.tmdbId);
+    if (!ids.imdb && !ids.tmdb) return 'skip';
+    // Simkl has no call that only takes a title off Plan to Watch: this one removes it from the
+    // account altogether, every watched episode with it. A title with anything watched has left
+    // Plan to Watch on Simkl already (it is under Watching or Completed there), so nothing is
+    // sent for it and its history stays.
+    const seen = Object.values(h?.watched ?? {}).some((w) => w.type === t.type && w.metaId === t.metaId);
+    if (seen) return 'skip';
     await call(account, 'POST', '/sync/history/remove', t.type === 'movie' ? { movies: [{ ids }] } : { shows: [{ ids }] });
+  },
+
+  // Dropping a show moves it to Simkl's Dropped list; taking it up again moves it to Watching.
+  // The list is named on each item, as for the watchlist.
+  async dropShow(account, t) {
+    const ids = idsFor(t.metaId, t.tmdbId);
+    if (t.type !== 'series' || (!ids.imdb && !ids.tmdb)) return 'skip';
+    await call(account, 'POST', '/sync/add-to-list', { shows: [{ to: 'dropped', ids }] });
+  },
+
+  async resumeShow(account, t: TitleRef) {
+    const ids = idsFor(t.metaId, t.tmdbId);
+    if (t.type !== 'series' || (!ids.imdb && !ids.tmdb)) return 'skip';
+    await call(account, 'POST', '/sync/add-to-list', { shows: [{ to: 'watching', ids }] });
   },
 
   async refresh(account) {

@@ -28,7 +28,8 @@ vi.mock('./native', () => {
 });
 vi.mock('../state/flushAll', () => ({ flushAll: async () => undefined }));
 
-import { applyShare, checkSharedBackup, createShare, fetchShare, makeShareBackup, SHARE_HOSTS, ShareError, stopSharing } from './share';
+import { createShare, everything, fetchShare, makeShareBackup, SETTINGS_GROUPS, SHARE_HOSTS, ShareError, stopSharing, type CreatedShare, type ShareChoice, type ShareHost } from './share';
+import { applyShare } from './shareApply';
 import { randomBytes, toBase64 } from './shareSeal';
 import { useProfiles } from '../state/profiles';
 
@@ -74,56 +75,105 @@ function madeUpPc() {
   ];
   store.set('doc:profiles', { profiles, autoOpenLast: true });
   store.set('doc:settings-p1', { audio: { delayMs: 150 }, appearance: { accent: 'sage' } });
-  store.set('doc:home-p1', { heroEnabled: true, items: Array.from({ length: 40 }, (_, i) => ({ key: `row-${i}`, on: true })) });
+  store.set('doc:home-p1', { heroEnabled: true, items: Array.from({ length: 40 }, (_, i) => ({ key: `row-${i}`, enabled: true, order: i })) });
   store.set('doc:collections-p1', { collections: madeUpCollections(), lists: [] });
   store.set('doc:collections-p2', { collections: madeUpCollections().slice(0, 20), lists: [] });
   useProfiles.setState({ profiles, activeId: 'p1' });
 }
 
+/** Another made-up PC with a setup of its own, to add a shared one to. */
+function anotherMadeUpPc() {
+  store.clear();
+  const profiles = [{ id: 'p1', name: 'Other Person', color: '#fff', createdAt: 1 }];
+  store.set('secret:addons', { version: 1, addons: [{ url: 'https://own.example/manifest.json', enabled: true, manifest: { id: 'example.own', name: 'Own', version: '1', types: [], resources: [], catalogs: [] }, addedAt: 1 }] });
+  store.set('doc:profiles', { profiles });
+  store.set('doc:collections-p1', { collections: [{ id: 'own-collection', title: 'Own collection', folders: [] }], lists: [] });
+  useProfiles.setState({ profiles, activeId: 'p1' });
+}
+
 const live = !!(globalThis as { process?: { env: Record<string, string | undefined> } }).process?.env.ROVE_SHARE_LIVE;
+
+/** Makes a code that only this service can take. */
+async function createAt(host: ShareHost, choice: ShareChoice): Promise<CreatedShare> {
+  const others = SHARE_HOSTS.filter((h) => h !== host).map((h) => [h, h.maxCipherChars] as const);
+  sizes.length = 0;
+  try {
+    others.forEach(([h]) => (h.maxCipherChars = 0));
+    return await createShare(choice);
+  } finally {
+    others.forEach(([h, max]) => (h.maxCipherChars = max));
+  }
+}
+
+async function goneAfterwards(made: CreatedShare) {
+  const after = await fetchShare(made.code).catch((e: unknown) => e);
+  expect(after).toBeInstanceOf(ShareError);
+  expect((after as ShareError).problem).toBe('gone');
+}
 
 describe.skipIf(!live)('sharing through the real services', () => {
   for (const host of SHARE_HOSTS) {
     it(
-      `keeps, returns and deletes a made-up setup at ${host.name}`,
+      `keeps, returns and deletes a part of a made-up setup at ${host.name}`,
       async () => {
         madeUpPc();
-        const expected = checkSharedBackup(await makeShareBackup(false));
-        const others = SHARE_HOSTS.filter((h) => h !== host).map((h) => [h, h.maxCipherChars] as const);
-        sizes.length = 0;
-        let made;
-        try {
-          // Only this service fits, so this is the one that gets it.
-          others.forEach(([h]) => (h.maxCipherChars = 0));
-          made = await createShare(false);
-        } finally {
-          others.forEach(([h, max]) => (h.maxCipherChars = max));
-        }
+        // What the Create window starts with: addons, collections and Home layout of the open profile.
+        const choice: ShareChoice = { addons: 'all', collections: 'all', home: true, settings: [], profiles: [], keys: [], servers: [], serverSignIns: false };
+        const expected = JSON.parse(JSON.stringify(await makeShareBackup(choice)));
+        const made = await createAt(host, choice);
         try {
           expect(made.host).toBe(host);
           const days = (made.expiresAt - Date.now()) / 86_400_000;
-          console.log(`${host.name}: uploaded ${sizes[0].sent} characters for a setup of ${JSON.stringify(expected).length}; the service keeps it ${days.toFixed(2)} days; code ${made.code}`);
+          console.log(`${host.name}: uploaded ${sizes[0].sent} characters for a part of a setup of ${JSON.stringify(expected).length}; the service keeps it ${days.toFixed(2)} days`);
           expect(sizes[0].sent).toBeLessThan(host.maxCipherChars);
           expect(days).toBeGreaterThan(host.keep.seconds / 86_400 - 0.01);
           expect(days).toBeLessThanOrEqual(host.keep.seconds / 86_400);
 
-          // Another PC, with nothing on it but the code.
-          store.clear();
+          // Another PC, with a setup of its own: the part is added to it.
+          anotherMadeUpPc();
           const got = await fetchShare(made.code);
           expect(got.host).toBe(host);
-          expect(got.backup).toEqual({ ...expected, createdAt: got.backup.createdAt });
-          expect(got.summary).toMatchObject({ addons: 6, profiles: ['Test Person', 'Second'], keys: false, sharedBy: 'Test Person' });
-          await applyShare(got);
-          expect(store.get('doc:collections-p1')).toEqual(expected.perProfile.p1.collections);
-          expect(store.get('secret:addons')).toEqual({ version: 1, addons: expected.addons });
+          expect(got.setup).toEqual({ ...expected, createdAt: got.setup.createdAt });
+          expect(got.contents).toMatchObject({ parts: ['addons', 'collections', 'home'], sharedBy: 'Test Person' });
+          expect(got.contents.addons).toHaveLength(6);
+          const report = await applyShare(got.setup, { mode: 'add', addons: true, collections: true, home: true, settings: [], profiles: [], from: null, keys: false, servers: false });
+          expect(report.addons?.added).toHaveLength(6);
+          const collections = (store.get('doc:collections-p1') as { collections: { id: string }[] }).collections;
+          expect(collections[0].id).toBe('own-collection');
+          expect(collections.slice(1)).toEqual(expected.perProfile.p1.collections.collections);
+          expect((store.get('secret:addons') as { addons: unknown[] }).addons).toHaveLength(7);
+          expect((store.get('doc:profiles') as { profiles: { name: string }[] }).profiles.map((p) => p.name)).toEqual(['Other Person']);
         } finally {
           await stopSharing(made);
         }
-        const after = await fetchShare(made.code).catch((e: unknown) => e);
-        expect(after).toBeInstanceOf(ShareError);
-        expect((after as ShareError).problem).toBe('gone');
+        await goneAfterwards(made);
       },
       120_000,
     );
   }
+
+  it(
+    `keeps, returns and deletes a whole made-up setup at ${SHARE_HOSTS[0].name}, in the form ROVE 0.3.1 reads`,
+    async () => {
+      // The first service takes one upload every ten seconds from an address.
+      await new Promise((r) => setTimeout(r, 12_000));
+      madeUpPc();
+      const expected = JSON.parse(JSON.stringify(await makeShareBackup(everything(false))));
+      const made = await createAt(SHARE_HOSTS[0], everything(false));
+      try {
+        store.clear();
+        const got = await fetchShare(made.code);
+        expect(got.setup).toEqual({ ...expected, createdAt: got.setup.createdAt });
+        expect(got.contents.parts).toEqual(['addons', 'collections', 'home', 'settings', 'profiles']);
+        await applyShare(got.setup, { mode: 'replace', addons: true, collections: true, home: true, settings: [...SETTINGS_GROUPS], profiles: ['p1', 'p2'], from: null, keys: true, servers: true });
+        expect(store.get('doc:collections-p1')).toEqual(expected.perProfile.p1.collections);
+        expect(store.get('secret:addons')).toEqual({ version: 1, addons: expected.addons });
+        expect((store.get('doc:profiles') as { profiles: { name: string }[] }).profiles.map((p) => p.name)).toEqual(['Test Person', 'Second']);
+      } finally {
+        await stopSharing(made);
+      }
+      await goneAfterwards(made);
+    },
+    120_000,
+  );
 });

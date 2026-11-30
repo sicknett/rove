@@ -25,6 +25,11 @@ export const SEED_MIN_WEIGHT = 0.2;
 export const STRONG_DEPTH = 0.5;
 /** Seeds kept per type. Each costs one TMDB request per refresh, so this bounds the cost. */
 export const SEEDS_PER_KIND = 6;
+/**
+ * Shows get two more: a show's seed is also where a new season of it is noticed, and people
+ * follow more shows at once than they have films fresh in mind.
+ */
+export const SHOW_SEEDS = 8;
 /** A title put on the watchlist and not started: interest, but less than watching it. */
 const WATCHLIST_DEPTH = 0.35;
 /** A resume point this far in counts as watching the title (the same share For you uses). */
@@ -53,6 +58,8 @@ export interface TasteSignal {
   weight: number;
   /** Watched, not only put on the watchlist. */
   watched: boolean;
+  /** A show: the latest season any of it was watched in. */
+  season?: number;
 }
 
 export function recency(at: number, now: number): number {
@@ -105,6 +112,8 @@ interface Seen {
   /** Episodes in progress past half, not finished. */
   halves: Set<string>;
   wholeShow: boolean;
+  /** The latest season with a watched mark or a resume point. */
+  season: number;
 }
 
 /** Every title with a watched mark or a resume point, with what is known about how much was watched. */
@@ -114,7 +123,7 @@ function seenTitles(h: History): Map<string, Seen> {
     const key = titleKey(metaId, type);
     let e = seen.get(key);
     if (!e) {
-      e = { metaId, type, at: 0, movieWatched: false, plays: 0, share: 0, episodes: new Set(), halves: new Set(), wholeShow: false };
+      e = { metaId, type, at: 0, movieWatched: false, plays: 0, share: 0, episodes: new Set(), halves: new Set(), wholeShow: false, season: 0 };
       seen.set(key, e);
     }
     e.tmdbId ??= tmdbId ?? tmdbTitleNumber(metaId) ?? undefined;
@@ -127,14 +136,19 @@ function seenTitles(h: History): Map<string, Seen> {
     if (w.type === 'movie') {
       e.movieWatched = true;
       e.plays = Math.max(e.plays, w.plays ?? 1);
-    } else if (w.season !== undefined && w.episode !== undefined) e.episodes.add(`${w.season}:${w.episode}`);
-    else e.wholeShow = true;
+    } else if (w.season !== undefined && w.episode !== undefined) {
+      e.episodes.add(`${w.season}:${w.episode}`);
+      e.season = Math.max(e.season, w.season);
+    } else e.wholeShow = true;
   }
   for (const p of Object.values(h.progress)) {
     const e = entry(p.metaId, p.type, p.tmdbId, p.updatedAt, p.name);
     const share = p.durationS > 0 ? p.positionS / p.durationS : 0;
     if (p.type === 'movie') e.share = Math.max(e.share, share);
-    else if (share >= ENGAGED_SHARE) e.halves.add(`${p.season}:${p.episode}`);
+    else {
+      if (share >= ENGAGED_SHARE) e.halves.add(`${p.season}:${p.episode}`);
+      if (p.season !== undefined) e.season = Math.max(e.season, p.season);
+    }
   }
   return seen;
 }
@@ -156,7 +170,7 @@ export function tasteSignals(h: History, now: number): TasteSignal[] {
       depth = seriesDepth({ episodes, ageDays });
     }
     if (depth <= 0) continue;
-    out.push({ key, metaId: e.metaId, type: e.type, tmdbId: e.tmdbId, name: e.name, depth, at: e.at, weight: depth * recency(e.at, now), watched: true });
+    out.push({ key, metaId: e.metaId, type: e.type, tmdbId: e.tmdbId, name: e.name, depth, at: e.at, weight: depth * recency(e.at, now), watched: true, ...(e.type === 'series' && e.season > 0 ? { season: e.season } : {}) });
   }
   for (const [key, item] of Object.entries(h.library)) {
     // Started or watched: the watching says more than the listing, and is counted above.
@@ -175,11 +189,65 @@ export interface TasteBase {
   fingerprint: string;
 }
 
-export function buildTaste(h: History, now: number): TasteBase {
+/** What is known about how alike the history's titles are, for choosing seeds that differ. */
+export interface SeedGroups {
+  /** The film series a title belongs to. A series gets one seed, its strongest title. */
+  series?: (s: TasteSignal) => string | undefined;
+  /** Its genres. Titles with nearly the same genres are one sort of title, and a sort gets two seeds at most. */
+  genres?: (s: TasteSignal) => number[] | undefined;
+}
+
+/** Seeds of one sort kept per type. */
+export const SEEDS_PER_SORT = 2;
+/** Two titles are of one sort when this share of their genres, taken together, is common to both. */
+const SAME_SORT = 0.6;
+
+/** "TV Movie" is how a title was made, not what sort it is. */
+const FORMATS = new Set([10770]);
+
+export function sameSort(a: number[], b: number[]): boolean {
+  const x = a.filter((g) => !FORMATS.has(g));
+  const y = b.filter((g) => !FORMATS.has(g));
+  const common = x.filter((g) => y.includes(g)).length;
+  const all = new Set([...x, ...y]).size;
+  return all > 0 && common / all >= SAME_SORT;
+}
+
+/**
+ * `groups` says which titles are alike, where that is known. Without it, someone who watched
+ * five films of one series in a week (or three cartoons of one kind in an evening) has most of
+ * the film seeds saying the same thing, and every row made from them is that one thing's
+ * recommendations over again. The places freed go to the next strongest titles of another sort
+ * (and, when the history has no other sort, back to more of the same).
+ */
+export function buildTaste(h: History, now: number, groups: SeedGroups = {}): TasteBase {
   const signals = tasteSignals(h, now);
   const seedable = signals.filter((s) => s.weight >= SEED_MIN_WEIGHT && resolvable(s.metaId, s.tmdbId));
-  const movies = seedable.filter((s) => s.type === 'movie').slice(0, SEEDS_PER_KIND);
-  const shows = seedable.filter((s) => s.type === 'series').slice(0, SEEDS_PER_KIND);
+  const pick = (type: MediaType, count: number) => {
+    const out: TasteSignal[] = [];
+    const series = new Set<string>();
+    const chosen: number[][] = [];
+    const sameAgain: TasteSignal[] = [];
+    for (const s of seedable) {
+      if (out.length >= count) break;
+      if (s.type !== type) continue;
+      const f = groups.series?.(s);
+      if (f && series.has(f)) continue;
+      if (f) series.add(f);
+      const genres = groups.genres?.(s);
+      if (genres?.length && chosen.filter((g) => sameSort(g, genres)).length >= SEEDS_PER_SORT) {
+        sameAgain.push(s);
+        continue;
+      }
+      if (genres?.length) chosen.push(genres);
+      out.push(s);
+    }
+    // Someone who watches one sort of title only still gets a full set of seeds: more of the same
+    // is better than fewer.
+    return [...out, ...sameAgain.slice(0, Math.max(0, count - out.length))];
+  };
+  const movies = pick('movie', SEEDS_PER_KIND);
+  const shows = pick('series', SHOW_SEEDS);
   const fingerprint = [...movies, ...shows]
     .map((s) => s.key)
     .sort()
@@ -309,6 +377,20 @@ export function topGenres(kind: Kind, affinities: GenreAffinity[], count = 3): n
     .sort((a, b) => b[1] - a[1] || a[0] - b[0])
     .slice(0, count)
     .map(([id]) => id);
+}
+
+/**
+ * A title's genres as the other type numbers them: what a film like a show is asked for by (and
+ * the other way round). A genre the other type does not have is left out; "Action & Adventure"
+ * becomes both of the films' genres.
+ */
+export function genresAcross(to: Kind, genres: number[]): number[] {
+  const out: number[] = [];
+  for (const id of genres) {
+    const mapped = (to === 'movie' ? TV_TO_MOVIE : MOVIE_TO_TV)[id] ?? (SHARED_GENRES.has(id) ? [id] : []);
+    for (const m of mapped) if (!out.includes(m)) out.push(m);
+  }
+  return out;
 }
 
 /** A language needs this share of the seeds' weight to count as one the profile watches. */

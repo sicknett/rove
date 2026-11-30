@@ -1,0 +1,10 @@
+/* Settings → Metadata: the list of rating sources. The rows, their handles and the way they
+   move come from the Home editor's list (screens/home/edit/edit.css); this adds what a source
+   row shows of its own: a sample of how its score is written, and how a switched-off one looks. */
+.rating-list__wrap { display: grid; gap: 8px; width: min(100%, 620px); }
+.rating-list { margin: 0; }
+.rating-list__item { gap: 10px; padding-right: 12px; min-height: 48px; }
+.rating-list__item .source-list__text { margin-left: 2px; }
+.rating-list__sample { min-width: 96px; justify-content: flex-end; font-size: 13.5px; animation: none; }
+.rating-list__item.is-off .source-list__text, .rating-list__item.is-off .rating-list__sample { opacity: 0.45; }
+.rating-list__foot { display: flex; }

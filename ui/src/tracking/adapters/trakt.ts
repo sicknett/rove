@@ -5,7 +5,7 @@
 import { watchKey } from '../../addons/ids';
 import type { ProgressEntry, WatchedEntry } from '../../state/history';
 import { idsFor, listOf, metaIdFromIds, SCROBBLE_CAP_PERCENT, timeOf, tmdbFromIds, trackerFetch } from '../http';
-import { TrackerError, type PullResult, type TitleRef, type TrackerAccount, type TrackerAdapter, type WatchlistEntry } from '../types';
+import { TrackerError, type DroppedEntry, type PullResult, type TitleRef, type TrackerAccount, type TrackerAdapter, type WatchlistEntry } from '../types';
 
 const API = 'https://api.trakt.tv';
 /** Every `/oauth/…` request goes here, not to the API host. */
@@ -97,6 +97,136 @@ interface Playback {
 /** Trakt playback ids by watch key, for clearing progress. */
 const playbackIds = new Map<string, number>();
 
+/** The watch key of a paused position, or null for a title with no id ROVE can use. */
+function playbackKey(p: Playback): string | null {
+  const isMovie = p.type === 'movie';
+  const metaId = metaIdFromIds(isMovie ? p.movie?.ids : p.show?.ids);
+  return metaId ? watchKey(metaId, isMovie ? undefined : p.episode?.season, isMovie ? undefined : p.episode?.number) : null;
+}
+
+/**
+ * Trakt's "last activity" stamp from the last whole pull of an account, and how much that pull
+ * held. Watched history now comes page by page, so a pull is many requests: Trakt's own advice is
+ * to ask `/sync/last_activities` first and read the rest only when it has moved. Kept for this
+ * run only, so every start reads everything once.
+ */
+let lastPull: { token: string; stamp: string; counts: { resume: number; watched: number } } | null = null;
+/** Counts account changes, so a pull that was under way during one is not remembered as read. */
+let epoch = 0;
+
+function resetTraktCaches() {
+  playbackIds.clear();
+  lastPull = null;
+  epoch++;
+}
+
+const header = (headers: Record<string, string> | undefined, name: string) => Object.entries(headers ?? {}).find(([k]) => k.toLowerCase() === name)?.[1];
+
+/** The newest change anywhere in the account, as Trakt stamps it. Null when it cannot be read. */
+async function activityStamp(account: TrackerAccount): Promise<string | null> {
+  try {
+    const { data } = await call<{ all?: unknown }>(account, 'GET', '/sync/last_activities');
+    return typeof data?.all === 'string' && data.all ? data.all : null;
+  } catch (e) {
+    // A sign-in that no longer works has to surface; anything else just means "read it all".
+    if (e instanceof TrackerError && e.kind === 'unauthorized') throw e;
+    return null;
+  }
+}
+
+interface WatchedMovie {
+  plays?: number;
+  last_watched_at: string;
+  movie: { ids: Ids };
+}
+
+interface WatchedShow {
+  reset_at?: string | null;
+  show: { ids: Ids };
+  /** Only with `extended=progress`. */
+  seasons?: { number: number; episodes: { number: number; plays?: number; last_watched_at: string }[] }[];
+}
+
+/** A watched list is not followed further than this many pages (25,000 shows, 62,500 movies). */
+const WATCHED_MAX_PAGES = 250;
+
+/**
+ * Everything the account has watched of one kind. Trakt answers a page at a time (100 rows when
+ * no page size is asked for), and a show's episodes only come with `extended=progress`: read as
+ * one unpaged request, as it used to be, the answer was the first 100 titles with no episodes,
+ * and every mark missing from it was taken for removed. `complete` is false when the pages did
+ * not run out, so nothing is removed on the word of a list that was cut short.
+ */
+async function allWatched<T extends { movie?: { ids: Ids }; show?: { ids: Ids } }>(account: TrackerAccount, type: 'movies' | 'shows'): Promise<{ items: T[]; complete: boolean }> {
+  // Rows with episodes are heavier: Trakt caps those pages at 100.
+  const limit = type === 'shows' ? 100 : 250;
+  const extended = type === 'shows' ? 'extended=progress&' : '';
+  const items: T[] = [];
+  const seen = new Set<string>();
+  for (let page = 1; page <= WATCHED_MAX_PAGES; page++) {
+    const res = await call<T[]>(account, 'GET', `/sync/watched/${type}?${extended}page=${page}&limit=${limit}`);
+    const rows = listOf(res.data, 'Trakt');
+    let fresh = 0;
+    for (const row of rows) {
+      const id = JSON.stringify((row.movie ?? row.show)?.ids ?? row);
+      if (seen.has(id)) continue;
+      seen.add(id);
+      items.push(row);
+      fresh++;
+    }
+    // A page with nothing new on it is the end: an empty one, or the same rows again from a
+    // page past the last.
+    if (!fresh) return { items, complete: true };
+    // Trakt says how many pages there are. Without that, the size of a page proves nothing (it
+    // is the one Trakt applied, not the one asked for): the list goes on until a page brings
+    // nothing new.
+    const pages = Number(header(res.headers, 'x-pagination-page-count'));
+    if (Number.isFinite(pages) && pages > 0 && page >= pages) return { items, complete: true };
+  }
+  return { items, complete: false };
+}
+
+/** A title on the favourites list. */
+interface Listed {
+  listed_at?: string;
+  type?: string;
+  movie?: { title?: string; year?: number; ids: Ids };
+  show?: { title?: string; year?: number; ids: Ids };
+}
+
+interface HiddenShow {
+  hidden_at?: string;
+  type?: string;
+  show?: { title?: string; year?: number; ids: Ids };
+}
+
+/** The dropped list is not followed further than this many pages (2,000 shows). */
+const DROPPED_MAX_PAGES = 20;
+
+/**
+ * The shows the account dropped. Trakt answers hidden items a page at a time (ten rows when no
+ * size is asked for). `complete` is false when the pages did not run out.
+ */
+async function droppedShows(account: TrackerAccount): Promise<{ items: HiddenShow[]; complete: boolean }> {
+  const items: HiddenShow[] = [];
+  const seen = new Set<string>();
+  for (let page = 1; page <= DROPPED_MAX_PAGES; page++) {
+    const res = await call<HiddenShow[]>(account, 'GET', `/users/hidden/dropped?type=show&page=${page}&limit=100`);
+    let fresh = 0;
+    for (const row of listOf(res.data, 'Trakt')) {
+      const id = JSON.stringify(row.show?.ids ?? row);
+      if (seen.has(id)) continue;
+      seen.add(id);
+      items.push(row);
+      fresh++;
+    }
+    if (!fresh) return { items, complete: true };
+    const pages = Number(header(res.headers, 'x-pagination-page-count'));
+    if (Number.isFinite(pages) && pages > 0 && page >= pages) return { items, complete: true };
+  }
+  return { items, complete: false };
+}
+
 function body(t: { metaId: string; type: 'movie' | 'series'; season?: number; episode?: number; tmdbId?: number }) {
   const ids = idsFor(t.metaId, t.tmdbId);
   if (!ids.imdb && !ids.tmdb) return null;
@@ -116,20 +246,36 @@ function historyBody(t: { metaId: string; type: 'movie' | 'series'; season?: num
 export const traktAdapter: TrackerAdapter = {
   id: 'trakt',
   name: 'Trakt',
+  // Playback ids, and what was read last, belong to the account they were read for.
+  reset: resetTraktCaches,
 
   async pull(account) {
-    const [movies, episodes, watchedMovies, watchedShows, wlMovies, wlShows] = await Promise.all([
+    // Nothing changed on Trakt since the last whole pull: nothing to read. Every part is marked
+    // incomplete, so the sync merges nothing in and removes nothing.
+    const began = epoch;
+    const stamp = await activityStamp(account);
+    if (stamp && lastPull && lastPull.token === account.accessToken && lastPull.stamp === stamp) {
+      return { progress: [], watched: [], counts: lastPull.counts, incomplete: ['progress', 'watched', 'watchlist', 'favourites', 'dropped'] };
+    }
+    const [movies, episodes, watchedMovies, watchedShows, wlMovies, wlShows, favMovies, favShows, hidden] = await Promise.all([
       call<Playback[]>(account, 'GET', '/sync/playback/movies?extended=full'),
       call<Playback[]>(account, 'GET', '/sync/playback/episodes?extended=full'),
-      call<{ plays?: number; last_watched_at: string; movie: { ids: Ids } }[]>(account, 'GET', '/sync/watched/movies'),
-      call<{ reset_at?: string | null; show: { ids: Ids }; seasons?: { number: number; episodes: { number: number; plays?: number; last_watched_at: string }[] }[] }[]>(account, 'GET', '/sync/watched/shows'),
+      allWatched<WatchedMovie>(account, 'movies'),
+      allWatched<WatchedShow>(account, 'shows'),
       // The watchlist is extra: when it cannot be read, history still syncs and the local list is left alone.
       call<{ listed_at: string; movie: { title?: string; year?: number; ids: Ids } }[]>(account, 'GET', '/sync/watchlist/movies/added/desc').catch(() => null),
       call<{ listed_at: string; show: { title?: string; year?: number; ids: Ids } }[]>(account, 'GET', '/sync/watchlist/shows/added/desc').catch(() => null),
+      // So are the favourites and the dropped shows: without them the rest still syncs, and what is kept here stays.
+      call<Listed[]>(account, 'GET', '/sync/favorites/movies').catch(() => null),
+      call<Listed[]>(account, 'GET', '/sync/favorites/shows').catch(() => null),
+      droppedShows(account).catch(() => null),
     ]);
     const incomplete: NonNullable<PullResult['incomplete']> = [];
     const listRead = Array.isArray(wlMovies?.data) && Array.isArray(wlShows?.data);
     if (!listRead) incomplete.push('watchlist');
+    const favRead = Array.isArray(favMovies?.data) && Array.isArray(favShows?.data);
+    if (!favRead) incomplete.push('favourites');
+    if (!hidden?.complete) incomplete.push('dropped');
 
     playbackIds.clear();
     const progress: ProgressEntry[] = [];
@@ -163,12 +309,15 @@ export const traktAdapter: TrackerAdapter = {
     const watched: WatchedEntry[] = [];
     // More than one play of the latest episode tells Continue Watching the show is being rewatched.
     const again = (plays: number | undefined) => (plays && plays > 1 ? { plays } : {});
-    for (const m of listOf(watchedMovies.data, 'Trakt')) {
-      const metaId = metaIdFromIds(m.movie.ids);
+    // A list that was cut short, or shows that came without their episodes (the answer was not
+    // the one asked for): what is there is merged in, and nothing is removed for being absent.
+    if (!watchedMovies.complete || !watchedShows.complete || watchedShows.items.some((s) => !Array.isArray(s.seasons))) incomplete.push('watched');
+    for (const m of watchedMovies.items) {
+      const metaId = metaIdFromIds(m.movie?.ids);
       if (metaId) watched.push({ key: metaId, metaId, type: 'movie', at: timeOf(m.last_watched_at), tmdbId: tmdbFromIds(m.movie.ids), synced: true, ...again(m.plays) });
     }
-    for (const s of listOf(watchedShows.data, 'Trakt')) {
-      const metaId = metaIdFromIds(s.show.ids);
+    for (const s of watchedShows.items) {
+      const metaId = metaIdFromIds(s.show?.ids);
       if (!metaId) continue;
       const resetAt = timeOf(s.reset_at);
       for (const season of s.seasons ?? [])
@@ -189,7 +338,24 @@ export const traktAdapter: TrackerAdapter = {
       const metaId = metaIdFromIds(w.show.ids);
       if (metaId) watchlist.push({ metaId, type: 'series', name: w.show.title, year: w.show.year ? String(w.show.year) : undefined, tmdbId: tmdbFromIds(w.show.ids), addedAt: timeOf(w.listed_at) || undefined });
     }
-    return { progress, watched, watchlist: listRead ? watchlist : undefined, counts: { resume: progress.length, watched: watched.length }, incomplete, resumeCap: SCROBBLE_CAP_PERCENT / 100 };
+    const favourites: WatchlistEntry[] = [];
+    for (const f of [...((favRead && favMovies?.data) || []), ...((favRead && favShows?.data) || [])]) {
+      const title = f.movie ?? f.show;
+      const metaId = metaIdFromIds(title?.ids);
+      if (title && metaId) favourites.push({ metaId, type: f.movie ? 'movie' : 'series', name: title.title, year: title.year ? String(title.year) : undefined, tmdbId: tmdbFromIds(title.ids), addedAt: timeOf(f.listed_at) || undefined });
+    }
+    const dropped: DroppedEntry[] = [];
+    for (const d of hidden?.items ?? []) {
+      const metaId = metaIdFromIds(d.show?.ids);
+      if (metaId) dropped.push({ metaId, type: 'series', name: d.show?.title, tmdbId: tmdbFromIds(d.show?.ids), at: timeOf(d.hidden_at) || undefined });
+    }
+    const counts = { resume: progress.length, watched: watched.length };
+    // Only a pull that read all of the history and the watchlist stands in for the next ones.
+    // The favourites and the dropped shows do not count: an account where they cannot be read
+    // would otherwise download its whole library at every sync.
+    const whole = !incomplete.some((p) => p === 'progress' || p === 'watched' || p === 'watchlist');
+    if (began === epoch) lastPull = stamp && whole && account.accessToken ? { token: account.accessToken, stamp, counts } : null;
+    return { progress, watched, watchlist: listRead ? watchlist : undefined, favourites: favRead ? favourites : undefined, dropped: hidden ? dropped : undefined, counts, incomplete, resumeCap: SCROBBLE_CAP_PERCENT / 100 };
   },
 
   async push(account, op, h) {
@@ -197,8 +363,10 @@ export const traktAdapter: TrackerAdapter = {
       const e = h.progress[op.key];
       const b = e && body(e);
       if (!b) return 'skip';
-      // A pause scrobble stores the playback position without marking anything watched.
-      await call(account, 'POST', '/scrobble/pause', { ...b, progress: Math.min(SCROBBLE_CAP_PERCENT, Math.max(1, (e.positionS / e.durationS) * 100)) });
+      // A stop under 80 % is what Trakt keeps as a pause: the position is stored and nothing is
+      // marked watched (at 80 % or more it would be, hence the cap). The separate pause call is
+      // no longer in Trakt's reference.
+      await call(account, 'POST', '/scrobble/stop', { ...b, progress: Math.min(SCROBBLE_CAP_PERCENT, Math.max(1, (e.positionS / e.durationS) * 100)) });
       return 'synced';
     }
     if (op.op === 'watched') {
@@ -219,7 +387,18 @@ export const traktAdapter: TrackerAdapter = {
       await call(account, 'POST', '/sync/history/remove', b);
       return 'synced';
     }
-    const pid = playbackIds.get(op.key);
+    let pid = playbackIds.get(op.key);
+    if (!pid) {
+      // A position sent during this run has no id here until the next pull, and removing a
+      // title from Continue Watching usually comes right after stopping it: ask for the ids now.
+      // Left on Trakt, the position would come back with the next pull.
+      const { data } = await call<Playback[]>(account, 'GET', `/sync/playback/${op.type === 'movie' ? 'movies' : 'episodes'}`);
+      for (const p of listOf(data, 'Trakt')) {
+        const key = playbackKey(p);
+        if (key) playbackIds.set(key, p.id);
+      }
+      pid = playbackIds.get(op.key);
+    }
     if (!pid) return 'skip';
     await call(account, 'DELETE', `/sync/playback/${pid}`).catch((e) => {
       if (!(e instanceof TrackerError && e.status === 404)) throw e;
@@ -236,6 +415,34 @@ export const traktAdapter: TrackerAdapter = {
   async watchlistRemove(account, t: TitleRef) {
     const ids = idsFor(t.metaId, t.tmdbId);
     await call(account, 'POST', '/sync/watchlist/remove', t.type === 'movie' ? { movies: [{ ids }] } : { shows: [{ ids }] });
+  },
+
+  // Trakt's favourites list (once called recommendations). It holds a limited number of titles:
+  // past the limit Trakt answers 420, which is a refusal like any other here, and the title
+  // stays a favourite on this PC only.
+  async favouriteAdd(account, t: TitleRef) {
+    const ids = idsFor(t.metaId, t.tmdbId);
+    if (!ids.imdb && !ids.tmdb) return 'skip';
+    await call(account, 'POST', '/sync/favorites', t.type === 'movie' ? { movies: [{ ids }] } : { shows: [{ ids }] });
+  },
+
+  async favouriteRemove(account, t: TitleRef) {
+    const ids = idsFor(t.metaId, t.tmdbId);
+    if (!ids.imdb && !ids.tmdb) return 'skip';
+    await call(account, 'POST', '/sync/favorites/remove', t.type === 'movie' ? { movies: [{ ids }] } : { shows: [{ ids }] });
+  },
+
+  // A dropped show is one of Trakt's hidden items, in its `dropped` section (shows only).
+  async dropShow(account, t) {
+    const ids = idsFor(t.metaId, t.tmdbId);
+    if (t.type !== 'series' || (!ids.imdb && !ids.tmdb)) return 'skip';
+    await call(account, 'POST', '/users/hidden/dropped', { shows: [{ ids, ...(t.at ? { hidden_at: new Date(t.at).toISOString() } : {}) }] });
+  },
+
+  async resumeShow(account, t: TitleRef) {
+    const ids = idsFor(t.metaId, t.tmdbId);
+    if (t.type !== 'series' || (!ids.imdb && !ids.tmdb)) return 'skip';
+    await call(account, 'POST', '/users/hidden/dropped/remove', { shows: [{ ids }] });
   },
 
   async refresh(account) {

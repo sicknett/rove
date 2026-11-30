@@ -6,17 +6,17 @@ vi.mock('../../lib/native', () => ({
   debouncedWriter: () => ({ save: () => undefined, flush: async () => undefined }),
 }));
 
-const { DEFAULT_SETTINGS } = await import('../../state/settings');
+const { DEFAULT_SETTINGS, DEFAULT_SUBTITLE_FONT, mergeSettings } = await import('../../state/settings');
 const { ENTRIES, SECTIONS, entryOf, resolveSection, sectionPaths } = await import('./catalog');
-const { ago, count } = await import('./format');
+const { ago, count, waitChoice, waitChoices } = await import('./format');
 const { applyPatches, changedPaths, planReset, valueAt } = await import('./reset');
 type Settings = typeof DEFAULT_SETTINGS;
 
 /** Every stored preference, as `<part>.<key>`. */
 const ALL_PATHS = Object.entries(DEFAULT_SETTINGS).flatMap(([part, values]) => Object.keys(values).map((key) => `${part}.${key}`));
 
-/** Preferences the app reads that have no control in Settings yet, on purpose or not. */
-const WITHOUT_A_CONTROL = ['sources.pickerTimeoutSec'];
+/** Preferences the app reads that have no control in Settings yet, on purpose or not. None now. */
+const WITHOUT_A_CONTROL: string[] = [];
 
 describe('the settings catalog', () => {
   it('gives every control its own id', () => {
@@ -114,6 +114,32 @@ describe('resetting a section', () => {
   it('counts the advanced settings that are not at their default', () => {
     const now = changed({ playback: { hwdec: 'no', autoPlayNext: false }, sources: { externalPlayer: 'C:\\vlc.exe' } });
     expect(changedPaths(now, DEFAULT_SETTINGS, sectionPaths('playback', 'advanced')).sort()).toEqual(['playback.hwdec', 'sources.externalPlayer']);
+  });
+});
+
+describe('settings as they are loaded', () => {
+  it('reads the old default subtitle font as the default, so nothing counts as changed', () => {
+    const loaded = mergeSettings({ subtitleStyle: { ...DEFAULT_SETTINGS.subtitleStyle, font: 'Inter' } });
+    expect(loaded.subtitleStyle.font).toBe(DEFAULT_SUBTITLE_FONT);
+    expect(changedPaths(loaded, DEFAULT_SETTINGS, sectionPaths('languages'))).toEqual([]);
+    // A font that was chosen stays chosen.
+    expect(mergeSettings({ subtitleStyle: { ...DEFAULT_SETTINGS.subtitleStyle, font: 'Verdana' } }).subtitleStyle.font).toBe('Verdana');
+    // Nothing saved, or parts missing: the defaults, and never the shared default object itself.
+    expect(mergeSettings(null)).toEqual(DEFAULT_SETTINGS);
+    expect(mergeSettings(null)).not.toBe(DEFAULT_SETTINGS);
+    expect(mergeSettings({ audio: { ...DEFAULT_SETTINGS.audio, normalize: true } }).playback).toEqual(DEFAULT_SETTINGS.playback);
+  });
+});
+
+describe('waiting for slower addons', () => {
+  it('shows the default under either of its names, and keeps a wait saved from elsewhere', () => {
+    expect(waitChoice(0)).toBe(0);
+    expect(waitChoice(4)).toBe(0);
+    expect(waitChoice(8)).toBe(8);
+    expect(waitChoice(Number.NaN)).toBe(0);
+    expect(waitChoices(0).map((w) => w.value)).toEqual([2, 0, 8, 15]);
+    // In order of length, the default counted as its four seconds.
+    expect(waitChoices(6).map((w) => w.label)).toEqual(['2 seconds', '4 seconds', '6 seconds', '8 seconds', '15 seconds']);
   });
 });
 

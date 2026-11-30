@@ -1,0 +1,77 @@
+/* The title page's own parts (screens/title): the ratings line, the note beside the buttons, and
+   the sections under them. Flat: a heading, the content, a hairline where things are listed. No
+   panel sits inside another, and nothing here uses backdrop-filter or a mask. */
+
+/* ---------- Ratings, under the title ---------- */
+/* The line keeps its height from the first draw, so the scores arriving move nothing. */
+.ratings { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 20px; min-height: 26px; margin-top: 12px; font-size: 14px; }
+.rating { display: inline-flex; align-items: center; gap: 7px; height: 26px; color: var(--ink-2); animation: fade 260ms var(--ease-out) both; }
+.rating__mark { font-size: 12px; font-weight: 650; letter-spacing: 0.02em; color: var(--ink-3); }
+.rating__mark--drawn { display: inline-grid; place-items: center; color: var(--ink-2); }
+.rating__score { font-weight: 650; color: var(--ink); font-variant-numeric: tabular-nums; }
+.rating--link { padding: 0 8px; margin: 0 -8px; border-radius: 8px; transition: background-color 140ms; }
+.rating--link:hover { background: rgba(255, 255, 255, 0.09); }
+.rating--link:hover .rating__mark { color: var(--ink-2); }
+.rating.title__rating { gap: 5px; }
+
+/* ---------- Beside the buttons ---------- */
+.title__note { flex-basis: 100%; margin: 2px 0 0; font-size: 13px; color: var(--ink-3); }
+.title__play.is-waiting { opacity: 0.72; }
+
+/* ---------- Sections ---------- */
+.tsec { position: relative; margin-top: 40px; padding: 0 var(--gutter) 0 calc(var(--sidebar-w) + var(--gutter) - 12px); }
+.tsec__head { display: flex; align-items: baseline; gap: 12px; }
+.tsec__aside { font-size: 13px; font-weight: 550; color: var(--ink-3); padding: 2px 8px; margin-left: -8px; border-radius: 8px; transition: color 140ms, background-color 140ms; }
+button.tsec__aside:hover { color: var(--ink); background: rgba(255, 255, 255, 0.08); }
+.tsec__aside--plain { margin-left: 0; padding: 0; }
+.tsec__quiet { margin: 0; font-size: 14px; color: var(--ink-3); }
+.tsec__credit { margin: 10px 0 0; font-size: 12px; color: var(--ink-4); }
+.tsec__anchor { min-height: 1px; }
+
+/* About */
+.tabout { margin-top: 34px; }
+.tabout__tagline { margin: 12px 0 0; font-style: italic; color: var(--ink-2); font-size: 15px; }
+.tabout__overview { margin: 10px 0 0; max-width: 76ch; font-size: 15.5px; line-height: 1.62; color: var(--ink-2); user-select: text; -webkit-user-select: text; }
+.tabout__facts { margin-top: 22px; max-width: 1100px; }
+
+/* Where to watch: quieter than the page's own Play. Small type, small marks, no buttons. */
+.wtw__body { min-height: 34px; margin-top: 12px; display: flex; align-items: center; }
+.wtw__ways { margin: 0; display: flex; flex-wrap: wrap; gap: 10px 34px; }
+.wtw__way { display: flex; align-items: center; gap: 12px; min-height: 26px; }
+.wtw__label { font-size: 12px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--ink-3); white-space: nowrap; }
+.wtw__services { margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; font-size: 13.5px; color: var(--ink-2); }
+.wtw__service { display: inline-flex; align-items: center; gap: 7px; white-space: nowrap; }
+.wtw__logo { width: 22px; height: 22px; border-radius: 6px; object-fit: cover; opacity: 0.9; }
+.wtw__more { color: var(--ink-3); }
+.wtw__wait { display: block; width: min(420px, 60%); height: 16px; border-radius: 8px; }
+
+/* Reviews */
+.reviews { animation: fade 360ms var(--ease-out) both; }
+.reviews__list { margin-top: 14px; max-width: 1100px; border-top: 1px solid var(--line); }
+.review { padding: 16px 0 14px; border-bottom: 1px solid var(--line); }
+.review__head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; font-size: 12.5px; color: var(--ink-3); }
+.review__author { font-size: 14px; font-weight: 650; color: var(--ink); }
+.review__text { margin: 8px 0 0; max-width: 92ch; font-size: 14px; line-height: 1.6; color: var(--ink-2); white-space: pre-line; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
+.review__text.is-folded { display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
+.review__more { margin: 6px 0 0 -8px; padding: 4px 8px; border-radius: 8px; font-size: 13px; font-weight: 600; color: var(--ink-3); transition: color 140ms, background-color 140ms; }
+.review__more:hover { color: var(--ink); background: rgba(255, 255, 255, 0.08); }
+
+/* Episodes: the tools beside the seasons */
+.episodes__tools { display: flex; align-items: center; gap: 4px; flex: none; }
+
+/* ---------- Videos ---------- */
+.vcard__noimg { position: absolute; inset: 0; display: grid; place-items: center; font-size: 14px; font-weight: 650; color: var(--ink-4); }
+.vcard .card__play { opacity: 0.92; transform: none; width: 46px; height: 46px; margin: -23px 0 0 -23px; }
+.vstage { position: relative; aspect-ratio: 16 / 9; border-radius: var(--radius); overflow: hidden; background: #000; cursor: pointer; }
+.vstage__still { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0.5; }
+/* The frame takes no clicks itself: YouTube would pause without the page knowing. */
+.vstage__frame { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; opacity: 0; pointer-events: none; transition: opacity 400ms var(--ease-out); }
+.vstage__frame.is-visible { opacity: 1; }
+.vstage__wait { position: absolute; inset: 0; display: grid; place-items: center; }
+.vstage__over { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: 16px; padding: 24px; text-align: center; background: rgba(4, 5, 6, 0.72); cursor: default; }
+.vstage__over p { margin: 0; max-width: 46ch; font-size: 15px; color: var(--ink-2); }
+.vstage__over-actions { display: flex; gap: 10px; }
+.vbar { display: flex; align-items: center; gap: 6px; margin-top: 12px; min-height: 40px; }
+.vbar__sound { display: inline-flex; align-items: center; gap: 6px; }
+.vbar__volume { width: 110px; }
+.vbar__note, .vbar__kind { font-size: 13px; color: var(--ink-3); margin: 0 8px; white-space: nowrap; }

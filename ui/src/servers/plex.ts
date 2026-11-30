@@ -1,12 +1,23 @@
-// Plex. Sign in through plex.tv with a PIN (the user approves ROVE in the browser), then pick one
-// of the account's servers; ROVE finds an address that answers (local first, relay last).
+// Plex. Sign in through plex.tv with a PIN (the user approves ROVE in the browser), then pick
+// from the account's servers; each arrives with every address it can be reached at, and ROVE
+// uses the first that answers (this network, then direct from outside, then Plex's relay).
 // Playback is direct play of the file; the timeline is reported so Plex keeps resume points.
+//
+// The plex.tv calls follow Plex's own description ("Authenticating with Plex" on
+// developer.plex.tv/pms, the token flow it calls traditional): a PIN from
+// POST plex.tv/api/v2/pins?strong=true, the approval page at app.plex.tv/auth#?clientID&code,
+// the PIN read again about once a second until it carries `authToken`, and the account's servers
+// from clients.plex.tv/api/v2/resources with their `accessToken` and connections.
 
 import type { Meta, Stream, Video } from '../addons/types';
-import { cached, resolutionLabel, roveDeviceId, ServerError, serverFetch, sizeLabel } from './http';
-import { serverItemId, type MediaServer, type PlaybackReport, type ServerAdapter, type ServerItemPreview, type ServerLibrary, type ServerList } from './types';
+import { cached, resolutionLabel, roveDeviceId, ServerError, serverFetch, serviceBase, sizeLabel } from './http';
+import { scanLibrary, titleIndex } from './scan';
+import { serverItemId, type LibraryEntry, type MediaServer, type PlaybackReport, type PlexConnection, type ServerAdapter, type ServerItemPreview, type ServerLibrary, type ServerList } from './types';
 
-const PLEX_TV = 'https://plex.tv/api/v2';
+const plexTv = () => serviceBase('plexTv', 'https://plex.tv/api/v2');
+/** Where Plex's description asks for the list of servers; plex.tv answers the same call. */
+const plexClients = () => serviceBase('plexClients', 'https://clients.plex.tv/api/v2');
+const plexAuthPage = () => serviceBase('plexAuth', 'https://app.plex.tv/auth');
 
 async function plexHeaders(token?: string): Promise<Record<string, string>> {
   return {
@@ -37,88 +48,166 @@ async function pms<T>(s: Pick<MediaServer, 'url' | 'token' | 'name'>, path: stri
 
 // ---------- Sign-in ----------
 
+/**
+ * Where a sign-in stands. It starts `pending` and ends in one of the others, which nothing
+ * changes afterwards: approved in the browser (with the account's token), run out, called off
+ * here, or plex.tv could not be reached for the whole time it was valid.
+ */
+export type PlexPinState = { status: 'pending' } | { status: 'approved'; token: string } | { status: 'expired' } | { status: 'cancelled' };
+
+export type PlexPinEvent =
+  /** plex.tv answered a read of the PIN: with the token once it is approved, without it until then. */
+  | { type: 'read'; authToken?: string | null }
+  /** plex.tv no longer knows the PIN (it answers 404 once it has run out). */
+  | { type: 'gone' }
+  /** Time passed. */
+  | { type: 'clock'; now: number; expiresAt: number }
+  | { type: 'cancel' };
+
+/** What a sign-in becomes when something happens to it. A sign-in that has ended stays as it ended. */
+export function plexPinStep(state: PlexPinState, event: PlexPinEvent): PlexPinState {
+  if (state.status !== 'pending') return state;
+  switch (event.type) {
+    case 'read':
+      return event.authToken ? { status: 'approved', token: event.authToken } : state;
+    case 'gone':
+      return { status: 'expired' };
+    case 'clock':
+      return event.now >= event.expiresAt ? { status: 'expired' } : state;
+    case 'cancel':
+      return { status: 'cancelled' };
+  }
+}
+
 export interface PlexPin {
   code: string;
+  /** The page to approve ROVE on. */
   authUrl: string;
-  /** Resolves with the plex.tv account token, or null if it expired or was cancelled. */
-  done: Promise<string | null>;
+  /** When plex.tv stops accepting the PIN. */
+  expiresAt: number;
+  state: () => PlexPinState;
+  /** How it ended. Never rejects. */
+  done: Promise<Exclude<PlexPinState, { status: 'pending' }>>;
   cancel: () => void;
+}
+
+/** Plex asks for the PIN to be read about once a second. */
+const PIN_POLL_MS = 1000;
+/** Used when plex.tv does not say how long the PIN lasts. */
+const PIN_LIFETIME_S = 15 * 60;
+
+interface PinAnswer {
+  id: number;
+  code: string;
+  expiresIn?: number;
+  authToken?: string | null;
 }
 
 export async function startPlexSignIn(): Promise<PlexPin> {
   const headers = await plexHeaders();
-  const pin = await serverFetch<{ id: number; code: string; expiresIn?: number }>({ url: `${PLEX_TV}/pins?strong=true`, method: 'POST', headers, service: 'Plex' });
-  const authUrl = `https://app.plex.tv/auth#?${q({ clientID: headers['X-Plex-Client-Identifier'], code: pin.code, 'context[device][product]': 'ROVE' })}`;
-  let stopped = false;
+  const pin = await serverFetch<PinAnswer>({ url: `${plexTv()}/pins?strong=true`, method: 'POST', headers, service: 'Plex' });
+  if (!pin?.id || !pin.code) throw new ServerError('Plex did not start a sign-in. Try again.');
+  const authUrl = `${plexAuthPage()}#?${q({ clientID: headers['X-Plex-Client-Identifier'], code: pin.code, 'context[device][product]': 'ROVE' })}`;
+  const expiresAt = Date.now() + (Number(pin.expiresIn) > 0 ? Number(pin.expiresIn) : PIN_LIFETIME_S) * 1000;
+  let state: PlexPinState = { status: 'pending' };
+  const now = (): PlexPinState => state;
+  const pending = () => now().status === 'pending';
+  const waiting: { wake: (() => void) | null } = { wake: null };
+  const apply = (event: PlexPinEvent) => void (state = plexPinStep(state, event));
+
   const done = (async () => {
-    const until = Date.now() + (pin.expiresIn ?? 900) * 1000;
-    while (!stopped && Date.now() < until) {
-      await new Promise((r) => setTimeout(r, 2000));
-      if (stopped) return null;
-      const state = await serverFetch<{ authToken?: string | null }>({ url: `${PLEX_TV}/pins/${pin.id}`, headers, service: 'Plex' }).catch(() => null);
-      if (state?.authToken) return state.authToken;
+    while (pending()) {
+      await new Promise<void>((resolve) => {
+        const timer = setTimeout(resolve, PIN_POLL_MS);
+        waiting.wake = () => (clearTimeout(timer), resolve());
+      });
+      waiting.wake = null;
+      apply({ type: 'clock', now: Date.now(), expiresAt });
+      if (!pending()) break;
+      try {
+        const answer = await serverFetch<PinAnswer>({ url: `${plexTv()}/pins/${pin.id}`, headers, service: 'Plex', timeoutMs: 10000 });
+        apply({ type: 'read', authToken: answer?.authToken });
+      } catch (e) {
+        // A PIN plex.tv no longer has is over. Anything else (the network dropped for a moment)
+        // is tried again until the PIN runs out.
+        if (e instanceof ServerError && e.status === 404) apply({ type: 'gone' });
+      }
     }
-    return null;
+    return now() as Exclude<PlexPinState, { status: 'pending' }>;
   })();
-  return { code: pin.code, authUrl, done, cancel: () => (stopped = true) };
+
+  return {
+    code: pin.code,
+    authUrl,
+    expiresAt,
+    state: now,
+    done,
+    cancel() {
+      apply({ type: 'cancel' });
+      waiting.wake?.();
+    },
+  };
+}
+
+/** Who a plex.tv token belongs to, for telling two people's sign-ins to one server apart. */
+export async function plexAccount(accountToken: string): Promise<{ id?: string; name?: string }> {
+  const u = await serverFetch<{ id?: number | string; uuid?: string; username?: string; title?: string; friendlyName?: string }>({ url: `${plexTv()}/user`, headers: await plexHeaders(accountToken), service: 'Plex', timeoutMs: 10000 });
+  const id = u?.id ?? u?.uuid;
+  return { id: id !== undefined && id !== '' ? String(id) : undefined, name: u?.friendlyName || u?.title || u?.username || undefined };
 }
 
 interface Resource {
   name: string;
   clientIdentifier: string;
-  provides: string;
+  provides?: string;
   owned?: boolean;
   accessToken?: string;
-  connections?: { uri: string; local: boolean; relay: boolean; protocol: string }[];
+  sourceTitle?: string | null;
+  connections?: { uri: string; local: boolean; relay: boolean; protocol?: string }[];
 }
 
 export interface PlexServerChoice {
   name: string;
   machineId: string;
   owned: boolean;
+  /** Whose server it is, when it is shared with this account. */
+  owner?: string;
   token: string;
-  connections: { uri: string; local: boolean; relay: boolean }[];
+  connections: PlexConnection[];
 }
 
 export async function plexServers(accountToken: string): Promise<PlexServerChoice[]> {
-  const list = await serverFetch<Resource[]>({ url: `${PLEX_TV}/resources?includeHttps=1&includeRelay=1`, headers: await plexHeaders(accountToken), service: 'Plex' });
-  return (list ?? [])
-    .filter((r) => r.provides.split(',').includes('server'))
-    .map((r) => ({ name: r.name, machineId: r.clientIdentifier, owned: !!r.owned, token: r.accessToken ?? accountToken, connections: (r.connections ?? []).map(({ uri, local, relay }) => ({ uri, local, relay })) }));
-}
-
-/** The first address of the server that answers: on this network, then direct remote, then relay. */
-export async function pickConnection(choice: PlexServerChoice): Promise<string> {
-  const order = [...choice.connections].sort((a, b) => Number(b.local) - Number(a.local) || Number(a.relay) - Number(b.relay));
-  const tries = order.map((c, i) =>
-    new Promise<string>((resolve, reject) => {
-      // Give closer addresses a head start.
-      setTimeout(() => {
-        pms<{ MediaContainer?: { machineIdentifier?: string } }>({ url: c.uri.replace(/\/+$/, ''), token: choice.token, name: choice.name }, '/identity', { timeoutMs: 6000 })
-          .then((r) => (r?.MediaContainer?.machineIdentifier === choice.machineId || !r?.MediaContainer ? resolve(c.uri.replace(/\/+$/, '')) : reject(new Error('other server'))))
-          .catch(reject);
-      }, i * 400);
-    }),
-  );
+  const headers = await plexHeaders(accountToken);
+  const ask = (base: string) => serverFetch<Resource[]>({ url: `${base}/resources?includeHttps=1&includeRelay=1&includeIPv6=1`, headers, service: 'Plex' });
+  let list: Resource[] | null;
   try {
-    return await Promise.any(tries);
-  } catch {
-    throw new ServerError(`${choice.name} did not answer on any of its addresses. Is it running and signed in to Plex?`);
+    list = await ask(plexClients());
+  } catch (e) {
+    // A refused token is refused everywhere. Anything else: plex.tv itself has the same list.
+    if (e instanceof ServerError && e.reason === 'auth') throw e;
+    list = await ask(plexTv());
   }
+  return (Array.isArray(list) ? list : [])
+    .filter((r) => r && r.clientIdentifier && (r.provides ?? '').split(',').includes('server'))
+    .map((r) => ({
+      name: r.name,
+      machineId: r.clientIdentifier,
+      owned: !!r.owned,
+      owner: r.owned ? undefined : r.sourceTitle || undefined,
+      token: r.accessToken ?? accountToken,
+      connections: (r.connections ?? []).filter((c) => c && c.uri).map(({ uri, local, relay }) => ({ uri: uri.replace(/\/+$/, ''), local: !!local, relay: !!relay })),
+    }));
 }
 
 /**
- * A Plex server answers at different addresses on different networks (at home, away, through
- * Plex's relay), so the one saved when it was added stops working when the PC or the server
- * moves. Finds one that answers now: from plex.tv's current list when the saved token is good
- * there (a server owner's is), else among the addresses saved with the server.
+ * The addresses plex.tv lists for a saved server right now, or null when it cannot say (the
+ * saved token is a shared server's own, which plex.tv does not take, or plex.tv is unreachable).
+ * A server's address changes when it or its router restarts; plex.tv always has the current ones.
  */
-export async function resolvePlexAddress(s: MediaServer): Promise<Pick<MediaServer, 'url' | 'connections'>> {
-  const listed = s.machineId ? (await plexServers(s.token).catch(() => [])).find((c) => c.machineId === s.machineId) : undefined;
-  const connections = listed?.connections ?? s.connections ?? [];
-  if (!s.machineId || !connections.length) throw new ServerError(`${s.name} could not be reached.`);
-  const url = await pickConnection({ name: s.name, machineId: s.machineId, owned: true, token: s.token, connections });
-  return { url, connections };
+export async function currentPlexConnections(s: Pick<MediaServer, 'token' | 'machineId'>): Promise<PlexConnection[] | null> {
+  if (!s.machineId) return null;
+  const listed = (await plexServers(s.token).catch(() => [])).find((c) => c.machineId === s.machineId);
+  return listed?.connections.length ? listed.connections : null;
 }
 
 // ---------- Items ----------
@@ -187,6 +276,10 @@ const tmdbOf = (it: PlexItem) => {
   const id = it.Guid?.map((g) => /^tmdb:\/\/(\d+)/.exec(g.id)?.[1]).find(Boolean);
   return id ? Number(id) : undefined;
 };
+const tvdbOf = (it: PlexItem) => {
+  const id = it.Guid?.map((g) => /^tvdb:\/\/(\d+)/.exec(g.id)?.[1]).find(Boolean);
+  return id ? Number(id) : undefined;
+};
 
 function preview(s: MediaServer, it: PlexItem): ServerItemPreview | null {
   if (it.type === 'episode' && it.grandparentRatingKey) {
@@ -233,27 +326,41 @@ function previews(s: MediaServer, items: PlexItem[] | undefined) {
   return out;
 }
 
-interface ImdbIndex {
-  byImdb: Map<string, string>;
-  byItem: Map<string, string>;
+/** How many titles one request of a full read asks for. */
+const SCAN_PAGE = 500;
+
+/** Every movie and show in the server's libraries, with the ids other services know them by. */
+async function scan(s: MediaServer): Promise<LibraryEntry[]> {
+  const sections = await plexAdapter.libraries(s);
+  const out: LibraryEntry[] = [];
+  for (const lib of sections) {
+    for (let start = 0; ; start += SCAN_PAGE) {
+      const r = await pms<Container>(s, `/library/sections/${lib.id}/all?${q({ includeGuids: 1, excludeFields: 'summary,tagline' })}`, { timeoutMs: 60000, page: { start, size: SCAN_PAGE } });
+      const items = r?.MediaContainer?.Metadata ?? [];
+      for (const it of items) {
+        if (it.type !== 'movie' && it.type !== 'show') continue;
+        out.push({
+          item: it.ratingKey,
+          type: it.type === 'movie' ? 'movie' : 'series',
+          imdb: imdbOf(it),
+          tmdb: tmdbOf(it),
+          tvdb: tvdbOf(it),
+          poster: it.thumb,
+          backdrop: it.art,
+          logo: it.Image?.find((i) => i.type === 'clearLogo')?.url,
+        });
+      }
+      const total = r?.MediaContainer?.totalSize;
+      // The server's count when it gives one, else a short page, ends the library.
+      if (items.length < SCAN_PAGE || (typeof total === 'number' && start + items.length >= total)) break;
+    }
+  }
+  return out;
 }
 
-const indexCache = cached<ImdbIndex>(10 * 60 * 1000);
-function imdbIndex(s: MediaServer) {
-  return indexCache(s.id, async () => {
-    const sections = await plexAdapter.libraries(s);
-    const index: ImdbIndex = { byImdb: new Map(), byItem: new Map() };
-    for (const lib of sections) {
-      const r = await pms<Container>(s, `/library/sections/${lib.id}/all?${q({ includeGuids: 1, excludeFields: 'summary,tagline' })}`, { timeoutMs: 60000 });
-      for (const it of r?.MediaContainer?.Metadata ?? []) {
-        const imdb = imdbOf(it);
-        if (!imdb) continue;
-        index.byImdb.set(`${it.type === 'movie' ? 'movie' : 'series'}:${imdb}`, it.ratingKey);
-        index.byItem.set(it.ratingKey, imdb);
-      }
-    }
-    return index;
-  });
+/** Every movie and show on the server by IMDb id (and back), from a read at most ten minutes old. */
+async function imdbIndex(s: MediaServer) {
+  return titleIndex(await scanLibrary(s, scan));
 }
 
 async function unify(s: MediaServer, items: ServerItemPreview[]) {
@@ -417,5 +524,19 @@ export const plexAdapter: ServerAdapter = {
 
   async setWatched(s, itemId, watched) {
     await pms(s, `/:/${watched ? 'scrobble' : 'unscrobble'}?${q({ identifier: 'com.plexapp.plugins.library', key: itemId })}`);
+  },
+
+  scan,
+
+  art(s, entry) {
+    return { poster: photo(s, entry.poster, 342, 513), background: photo(s, entry.backdrop, 1920, 1080), logo: photo(s, entry.logo, 800, 310) };
+  },
+
+  async ping(s, url, timeoutMs) {
+    // `/identity` answers without a token, so a refused sign-in is not mistaken for a dead address.
+    const r = await serverFetch<{ MediaContainer?: { machineIdentifier?: string } }>({ url: `${url.replace(/\/+$/, '')}/identity`, headers: await plexHeaders(), service: s.name || 'Plex', timeoutMs });
+    const machine = r && typeof r === 'object' ? r.MediaContainer?.machineIdentifier : undefined;
+    if (!machine) throw new ServerError(`${url} is not a Plex server.`, undefined, 'not-server');
+    if (s.machineId && machine !== s.machineId) throw new ServerError(`Another Plex server answers at ${url}.`, undefined, 'not-server');
   },
 };

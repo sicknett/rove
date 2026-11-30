@@ -5,6 +5,113 @@ All notable changes to ROVE. Dates are when the change was made. Screenshots liv
 
 ## Unreleased
 
+## 0.4.0 — 2026-11-30
+
+The largest update so far: a full audit with fixes across the app, then most of what Strand
+offers that ROVE did not.
+
+**Fixed**
+- Autoplay skipped an episode: when the countdown started the next episode, the card carried its
+  finished countdown into that episode and started the one after it at once. Each episode now
+  has its own card, and nothing moves on by itself from an episode watched less than halfway.
+- The banner froze on one title, until it was switched off and on, when a trailer stopped by
+  itself; it now notices, nudges the trailer, and moves on. A trailer no longer plays out of
+  sight (with sound, when sound was on) when Home is left while it loads, or while the window is
+  minimised. A banner that failed to load at start is asked for again.
+- The next episode or video started paused when the one before sat on its last frame.
+- Trakt: watched ticks vanished within minutes and finished shows read "Play S1 E1" (Trakt now
+  pages its watched lists). Simkl: finished shows lost their ticks at sync, watchlist adds never
+  arrived, and removing a title from the watchlist deleted its watch history there. A tracker
+  answer missing much of the history is no longer believed. Both are asked "anything changed?"
+  before the whole library is fetched again.
+- The Bluetooth audio offset worked backwards.
+- "Remove from Continue Watching" came back from the tracker after a stop.
+- After a special or an extra, the wrong episode was offered next.
+- A Kids profile's Search showed unfiltered addon results.
+- Back from a title to Search lost the scroll position; one dead addon made every empty search
+  read "Search did not load".
+- Rows opened scrolled into their middle, a row could stick to the pointer after a drag, and a
+  row moved by a hover preview stayed moved. Home no longer jumps as the banner arrives, and no
+  longer redraws in full on every saved position.
+- The default subtitle "shadow" drew a thin hard sliver, not a shadow.
+- Calendar said "Nothing airing" when shows had failed to load. Removing a watchlist title did not
+  reach PublicMetaDB.
+- About 40 smaller fixes; the audits are in `docs/audit/2026-11-30-*.md`.
+
+**Added: Home and discovery**
+- Rows made for you now read your whole history: film series count once, anime and the other
+  languages you watch are recognised, and weakly rated or barely seen titles are left out. New
+  rows: New seasons of shows you watch, More from film series you started, More with an actor or
+  director you return to, Critically acclaimed, Today's pick, Hidden gems that are old enough to
+  be found, and genre rows made of the kinds of title you actually watch together. Every
+  recommended title says why it is there. The banner features picks made for you, chosen daily.
+- Edit Home in place: drag rows (or Alt+arrows), hide, rename, choose each row's style (posters,
+  wide cards or numbered), star rows for the banner, with Undo. Add a row: addon catalogs by
+  genre or year, ten TMDB charts, a TMDB list or collection by link, lists, saved searches.
+  Settings → Home layout is the same list. Banner style (full or card) and a second banner source.
+- Upcoming (or Airing this week) row, From your favourites row, a Continue Watching limit, and a
+  switch to keep titles that are not out yet off Home.
+- Search: browse genres, decades and 78 themes (heists, time travel, K-drama, limited series and
+  more) before you type. Discover filters by keyword, and a theme opens there under its name.
+
+**Added: titles and watching**
+- Title page: ratings from IMDb, Rotten Tomatoes, Metacritic, TMDB, Letterboxd, Trakt and
+  MyAnimeList (with your MDBList key), About, Where to watch (data from JustWatch), Videos,
+  Reviews and the rest of a film series. The main button says Play, Resume, Rewatch, or when the
+  next episode airs; Shuffle plays a random episode. Hide episode spoilers; show or hide Specials;
+  sources prepared when a page opens so Play is immediate.
+- Favourites, and "Stop watching this show" with a Dropped list; both sync where the tracker can.
+- Picture quality preferences (highest resolution, prefer HDR, never Dolby Vision), your own
+  source order, a loading screen that says what is happening, up-next countdown length or wait
+  for the episode to end, a note when a film has a scene in its credits, suggestions when a film
+  or series ends, and a sleep timer.
+- Subtitles: languages with fallbacks and regional kinds, standard / SDH / forced, anime dub or
+  original, weight, edge, soft shadow or box with opacity, keep a styled file's own look, and
+  Find subtitles from OpenSubtitles (your own account) and SubDL (your own key).
+
+**Added: Live TV**
+- Add an M3U playlist or an Xtream sign-in and watch its channels with a guide, search,
+  favourites, groups, hidden channels, renaming, catch-up where the provider keeps programmes,
+  and reconnecting. Smooth with tens of thousands of channels.
+
+**Added: servers, sharing, settings**
+- Media servers: sign in with a Plex account (several servers at once), Emby Connect, a remote
+  address used when the local one does not answer, status per address, a badge on posters for
+  titles on your server, only show your servers' content, server artwork, a Home row per server,
+  track only with your tracking service, and sign-ins per profile.
+- Share your setup: tick exactly what goes (which addons, collections, settings groups, profiles,
+  keys, servers), or save it as a file; the receiver ticks what to take and adds it to their own
+  setup or replaces it. Tracker sign-ins are never shared.
+- Settings → General: opening screen, navigation order and which entries show (Ctrl+1 to 9
+  follow it), new-episode notifications. Accounts: where the watchlist and favourites are kept,
+  and how often the tracker is asked. Data: export tracking data, clear caches one at a time,
+  copy a report for a bug with keys and addresses removed. A backup file now also carries each
+  profile's watchlist, favourites and dropped shows.
+
+**Checked**
+- In a test copy of the signed build (its own data folder, a copy of a real history and its
+  0.3.1 settings), with a test-only addon that plays a 10-second public clip for every episode:
+  Breaking Bad S1 E1 ran into E2 at 10.9 s, E3 at 20.9 s and E4 at 31.3 s, each episode playing
+  its whole clip, and after three episodes with no input the player asked "Are you still
+  watching?" ([screenshot](docs/screenshots/player-still-watching.jpg)).
+- Home with the rows made for you and a personal banner with its reason
+  ([Home](docs/screenshots/home.jpg)); Live TV with a public iptv-org playlist: channels and
+  categories at once, a channel playing ([guide](docs/screenshots/live-tv-guide.jpg),
+  [playing](docs/screenshots/live-tv-playing.jpg)); leaving it and playing a film, which played,
+  with suggestions at its end ([screenshot](docs/screenshots/player-suggestions.jpg)).
+- The program and the Setup carry a valid, timestamped signature; the build installs updates
+  itself; Windows Defender finds nothing in either and raised nothing while the test copy ran.
+- Type check clean; 1,630 interface tests and 30 shell tests pass.
+- Not checked: installing an update from inside the app (it needs a newer signed release to
+  update to: the first chance is the next one); real accounts and servers (Trakt, Simkl, Plex,
+  Emby, Jellyfin, MDBList, OpenSubtitles, SubDL, an Xtream provider); new-episode notifications
+  on the desktop; how the motion of the new Home, drag and previews feels.
+
+**Changed**
+- Code-signed. The program, the Setup and its uninstaller carry the publisher's signature, and
+  updates install from inside the app again: the Update button downloads, checks and installs the
+  new version, and ROVE reopens.
+
 ## 0.3.1 — 2026-11-25
 
 **Added**

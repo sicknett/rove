@@ -10,8 +10,17 @@ import { tmdbResized } from '../meta/tmdb';
 import { settingsNow } from '../state/settings';
 import { useContextMenu } from '../ui/contextmenu';
 
-/** How long the pointer rests on a poster before it opens. */
+/** How long the pointer rests on a poster before it opens, unless Settings says longer. */
 export const DWELL_MS = 500;
+/** The waits Settings offers, in seconds. */
+export const DWELL_CHOICES = [0.5, 1, 2, 3] as const;
+/** The two looks that tell a poster is at rest are this far apart, however long the wait. */
+const SETTLE_MS = DWELL_MS / 2;
+
+/** The wait chosen in Settings, in milliseconds. Anything that is not one of the choices is the shortest. */
+export function dwellMs(seconds: number = settingsNow().appearance.previewDelay): number {
+  return (DWELL_CHOICES as readonly number[]).includes(seconds) ? seconds * 1000 : DWELL_MS;
+}
 /** How long a card takes to widen, and to close again (the same in styles.css: `.card--preview`). */
 export const EXPAND_MS = 340;
 /** `--ease-out` in styles.css: the row scrolls in step with a card that widens with it. */
@@ -30,13 +39,14 @@ let pointerX = 0;
 const follow = (e: PointerEvent) => void (pointerX = e.clientX);
 
 /**
- * The pointer has come onto a poster (at `x`): `open` runs once it has rested there for DWELL_MS,
- * and is told where on the screen the pointer then is. Resting means the poster is still under
- * the pointer and has not moved meanwhile, so nothing opens while the page or the row scrolls,
- * or under a menu. `warm` runs at the first look, halfway (the picture can be on its way by the
- * time the card opens). One poster waits at a time, and the pointer is only followed while one does.
+ * The pointer has come onto a poster (at `x`): `open` runs once it has rested there for the wait
+ * chosen in Settings (`dwell`), and is told where on the screen the pointer then is. Resting means
+ * the poster is still under the pointer and has not moved meanwhile, so nothing opens while the
+ * page or the row scrolls, or under a menu. `warm` runs at the first look, a quarter of a second
+ * before it can open (the picture can be on its way by the time the card opens). One poster waits
+ * at a time, and the pointer is only followed while one does.
  */
-export function armPreview(el: HTMLElement, x: number, open: (pointerX: number) => void, warm?: () => void) {
+export function armPreview(el: HTMLElement, x: number, open: (pointerX: number) => void, warm?: () => void, dwell = dwellMs()) {
   disarmPreview();
   pointerX = x;
   window.addEventListener('pointermove', follow, { passive: true });
@@ -52,9 +62,9 @@ export function armPreview(el: HTMLElement, x: number, open: (pointerX: number) 
     if (still && !useContextMenu.getState().open) {
       disarmPreview();
       open(pointerX);
-    } else waiting = window.setTimeout(look, DWELL_MS / 2);
+    } else waiting = window.setTimeout(look, SETTLE_MS);
   };
-  waiting = window.setTimeout(look, DWELL_MS / 2);
+  waiting = window.setTimeout(look, Math.max(SETTLE_MS, dwell - SETTLE_MS));
 }
 
 /** The pointer left, or pressed: the poster that was waiting to open no longer is. */

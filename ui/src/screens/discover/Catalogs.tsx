@@ -11,6 +11,7 @@ import { paging, PosterGrid } from '../../media/Grid';
 import { useScreen } from '../../nav/router';
 import { Empty, Select } from '../../ui/controls';
 import { GenreChips, LoadFailed } from '../shared/parts';
+import { useServerTitles } from '../../servers/library';
 
 const typeName = (t: string) => (t === 'movie' ? 'Movies' : t === 'series' ? 'Shows' : t[0].toUpperCase() + t.slice(1));
 
@@ -66,7 +67,7 @@ export function Catalogs({ type, catalog: catalogKey, genre, onSet, modeSwitch, 
 
   // Only while Discover is the screen on show: a hidden one loads no catalog, and no further pages.
   const q = useCatalog(current?.addon.manifest.id ?? '', current?.catalog.type ?? '', current?.catalog.id ?? '', { genre: currentGenre }, !!current && screen.active);
-  const items = flatItems(q.data?.pages);
+  const items = useServerTitles(flatItems(q.data?.pages));
   const pages = paging(q);
 
   return (

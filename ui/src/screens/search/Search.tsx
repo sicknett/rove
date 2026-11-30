@@ -90,7 +90,9 @@ export function Search({ q: initial }: { q?: string }) {
   useEffect(() => {
     if (!screen.active) return;
     const focus = () => (input.current?.focus(), input.current?.select());
-    input.current?.focus();
+    // Without scrolling to it: coming back from a result, the page stays where it was left
+    // (focusing a box that is off screen would otherwise pull the page back to its top).
+    input.current?.focus({ preventScroll: true });
     window.addEventListener('rove:focus-search', focus);
     return () => window.removeEventListener('rove:focus-search', focus);
   }, [screen.active]);

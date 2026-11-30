@@ -1,0 +1,32 @@
+/* The banner's two styles (Hero's `variant`) and the cast line under its description. The banner
+   itself, edge to edge, is drawn by styles.css (`.hero`); what is here is what the card style
+   changes, and what the cast line adds. Plain boxes and gradients: nothing blurs or masks. */
+
+/* ---------- As a card: set in from the window's edges and rounded, everything of it inside ---------- */
+/* The same box holds the banner's place while its titles are on their way (Home's `.home__banner-wait`). */
+.hero.hero--card, .home__banner--card > .home__banner-wait { height: min(60vh, 600px); min-height: 400px; margin: calc(var(--titlebar-h) + 10px) var(--gutter) 0 calc(var(--sidebar-w) + var(--gutter) - 12px); border-radius: 22px; }
+/* The trailer is a frame of its own, larger than the card: the card cuts it to its corners
+   (`.hero` hides what overflows), and is its own layer so the cut holds while the frame fades in. */
+.hero.hero--card { isolation: isolate; }
+.hero--card .hero__shade { background: linear-gradient(to right, rgba(11, 12, 13, 0.92) 0%, rgba(11, 12, 13, 0.55) 40%, rgba(11, 12, 13, 0) 72%), linear-gradient(to top, rgba(11, 12, 13, 0.82) 0%, rgba(11, 12, 13, 0) 46%); }
+.hero--card .hero__content { left: clamp(28px, 3.2vw, 48px); bottom: clamp(30px, 6vh, 52px); }
+.hero--card .hero__logo { max-height: 130px; }
+.hero--card .hero__dots { right: clamp(24px, 2.6vw, 40px); bottom: clamp(30px, 6vh, 52px); }
+/* The sound control sits inside the card, above the dots. */
+.hero--card .hero__sound { right: clamp(24px, 2.6vw, 40px); bottom: calc(clamp(30px, 6vh, 52px) + 26px); }
+
+/* ---------- Who is in it: three of the cast, a round portrait and a name each ---------- */
+.hero__cast { list-style: none; display: flex; flex-wrap: wrap; gap: 8px 20px; height: 34px; margin: 18px 0 0; padding: 0; overflow: hidden; transition: opacity 600ms var(--ease-out), height 900ms var(--ease-out), margin 900ms var(--ease-out); }
+.hero__person { display: flex; align-items: center; gap: 9px; min-width: 0; height: 34px; font-size: 13.5px; font-weight: 550; color: var(--ink-2); animation: fade 400ms var(--ease-out) both; }
+.hero__face { flex: none; width: 34px; height: 34px; border-radius: 50%; object-fit: cover; object-position: center 22%; background: rgba(255, 255, 255, 0.08); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.14); }
+.hero__face--none { display: grid; place-items: center; font-size: 12px; font-weight: 650; letter-spacing: 0.02em; color: var(--ink-2); }
+.hero__person-name { max-width: 18ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-shadow: 0 1px 10px rgba(0, 0, 0, 0.6); }
+/* While a trailer plays the picture has the stage: the cast steps aside with the description. */
+.hero__slide.is-playing .hero__cast { opacity: 0; height: 0; margin-top: 0; }
+/* A short banner (a small window) has no room for the line: the logo and the description come first. */
+@container (max-height: 560px) {
+  .hero--full .hero__cast { display: none; }
+}
+@container (max-height: 470px) {
+  .hero--card .hero__cast { display: none; }
+}

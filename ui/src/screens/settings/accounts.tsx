@@ -11,6 +11,7 @@ import { Button, Segmented, TextField } from '../../ui/controls';
 import { toast } from '../../ui/toast';
 import { AssistantCard } from '../../ai/AssistantCard';
 import { ago, hostOf } from './format';
+import { ListsCard } from './lists';
 import { Group, SettingRow } from './parts';
 
 // Settings → Accounts: the services ROVE signs in to for you. One tracker per profile; the AI
@@ -21,6 +22,7 @@ export function AccountsSection() {
   return (
     <>
       <TrackerCard />
+      <ListsCard />
       <AssistantCard />
       <TmdbCard />
     </>

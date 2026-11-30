@@ -29,6 +29,8 @@ export interface PlayerState {
   /** A file is open (loading or playing). */
   active: boolean;
   loading: boolean;
+  /** The file being played has shown its first frame. False from the moment another load is asked for. */
+  started: boolean;
   pause: boolean;
   timePos: number;
   /** performance.now() when timePos arrived, for smooth interpolation. */
@@ -67,6 +69,7 @@ export type PlayerEvent = Extract<Inbound, { t: 'event' }> & { stale?: boolean }
 const initial: PlayerState = {
   active: false,
   loading: false,
+  started: false,
   pause: false,
   timePos: 0,
   timeStamp: 0,
@@ -180,6 +183,10 @@ function applyProps(v: Record<string, unknown>) {
   const aid = patch.aid !== undefined ? patch.aid : state.aid;
   const output = patch.audioOutput !== undefined ? patch.audioOutput : state.audioOutput;
   if (aid && output) patch.lastAudioTrack = aid;
+  // A second witness that the picture is running, should mpv's own "playback has started" ever
+  // not arrive: the position has moved on from where the file was asked to start. Nothing that
+  // waits for the start (the loading screen) may then stay up.
+  if (!state.started && !state.loading && !awaitingStart && patch.timePos !== undefined && patch.timePos > intended + 0.75) patch.started = true;
   setState(patch);
   if (settled && typeof v['time-pos'] === 'number' && state.duration > 0) known = { pos: state.timePos, dur: state.duration };
 }
@@ -197,11 +204,12 @@ export function startListening() {
         awaitingStart = false;
         settled = false;
         known = { pos: intended, dur: 0 };
-        setState({ loading: true, error: null, eof: false, lastAudioTrack: null });
+        setState({ loading: true, started: false, error: null, eof: false, lastAudioTrack: null });
       }
       if (!stale) {
         if (message.name === 'playback-restart') settled = true;
-        if (message.name === 'playback-restart' || message.name === 'file-loaded') setState({ loading: false });
+        if (message.name === 'playback-restart') setState({ loading: false, started: true });
+        else if (message.name === 'file-loaded') setState({ loading: false });
         if (message.name === 'end-file' && message.reason === 'error') setState({ loading: false, error: message.error ?? 'This stream could not be played.' });
       }
       const event: PlayerEvent = stale ? { ...message, stale: true } : message;

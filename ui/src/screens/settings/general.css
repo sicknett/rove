@@ -1,0 +1,19 @@
+/* Settings → General: the navigation entries as a list that is dragged into order. The bars, the
+   handle and the drag itself are the row editor's (screens/home/edit/edit.css); only what this
+   list adds is here. Flat bars on the page, nothing boxed inside them. */
+
+.navlist { width: 100%; max-width: 560px; }
+.navrow { height: 54px; gap: 12px; padding-right: 14px; }
+.navrow__icon { flex: none; width: 24px; display: grid; place-items: center; color: var(--ink-2); }
+.navrow.is-off .navrow__icon { color: var(--ink-4); }
+.navrow__switch { flex: none; display: inline-flex; }
+.navrow__grip-space { flex: none; width: 32px; }
+/* Settings is not an entry that moves: it is listed so the list reads as the whole navigation. */
+.navrow--fixed { background: transparent; box-shadow: inset 0 0 0 1px var(--line); }
+.navrow--fixed:hover { background: transparent; }
+.navrow--fixed .hrow__title, .navrow--fixed .navrow__icon { color: var(--ink-3); }
+
+/* Settings → Data: the report as it will be copied, to be read first. */
+.report { margin: 0; max-height: min(46vh, 420px); overflow: auto; padding: 12px 14px; border-radius: 10px; background: rgba(255, 255, 255, 0.04); font: 12px/1.5 ui-monospace, 'Cascadia Mono', Consolas, monospace; color: var(--ink-2); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+.report__notice { margin: 0 0 12px; font-size: 14px; line-height: 1.5; color: var(--ink); }
+.clear-count { font-variant-numeric: tabular-nums; }

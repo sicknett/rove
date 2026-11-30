@@ -9,6 +9,8 @@ import { useSettings } from '../../state/settings';
 import { toggleWatchlist, useInWatchlist } from '../../library/watchlist';
 import { playTitle } from '../../player/launch';
 import { TrailerFrame, useSoloTrailer, type TrailerSound } from '../../media/TrailerFrame';
+import { heroCast, initials } from './heroCast';
+import './hero.css';
 
 const ROTATE_MS = 9000;
 /** How long a title has been showing before its trailer starts by itself. */
@@ -16,14 +18,28 @@ const TRAILER_AUTO_MS = 2500;
 /** How long the pointer rests on the banner before its trailer starts, when trailers wait for that. */
 const TRAILER_HOVER_MS = 900;
 
+/** A title in the banner. `why` is the reason it was chosen for this profile, when it was ("Season 3 is out"). */
+export type HeroItem = MetaPreview & { why?: string };
+
+/**
+ * How the banner is drawn: edge to edge behind the top of the window (`full`), or as a rounded
+ * card set in from the window's edges (`card`), with everything of it inside the card: the
+ * picture, the trailer (cut to the same corners), the text, the dots and the sound control.
+ */
+export type HeroVariant = 'full' | 'card';
+
 /**
  * The featured banner at the top of Home. It behaves the way streaming services' billboards do:
  * a title's art shows first, then its trailer fades in over it, the description steps aside and
  * the logo shrinks while it plays, and when the trailer ends the banner moves to the next title.
  */
-export function Hero({ items }: { items: MetaPreview[] }) {
+export function Hero({ items, variant = 'full' }: { items: HeroItem[]; variant?: HeroVariant }) {
   const featured = useMemo(() => items.filter((i) => i.background || i.poster).slice(0, 8), [items]);
   const [index, setIndex] = useState(0);
+  // Other titles (the day's picks arrived, or the rows that feed the banner changed): it starts
+  // again from the first of them.
+  const lineup = featured.map((m) => m.id).join('|');
+  useEffect(() => setIndex(0), [lineup]);
   const [hovered, setHovered] = useState(false);
   // A trailer is loading or playing: the banner waits for it instead of rotating away.
   const [trailer, setTrailer] = useState(false);
@@ -45,10 +61,24 @@ export function Hero({ items }: { items: MetaPreview[] }) {
     return () => io.disconnect();
   }, [hasItems]);
 
-  const live = active && inView;
+  // A window that is minimised or covered reports nothing through the observer above: the
+  // banner rests then too, or it would play trailer after trailer (with sound) to nobody.
+  const [visible, setVisible] = useState(() => document.visibilityState === 'visible');
+  useEffect(() => {
+    const seen = () => setVisible(document.visibilityState === 'visible');
+    document.addEventListener('visibilitychange', seen);
+    return () => document.removeEventListener('visibilitychange', seen);
+  }, []);
+  // The title showing has a trailer about to start by itself: the dot fills for that wait, not
+  // for a rotation that will not happen.
+  const [trailerDue, setTrailerDue] = useState(false);
+
+  const live = active && inView && visible;
   const paused = hovered || !live || trailer;
-  const current = featured[index % Math.max(1, featured.length)];
   const count = featured.length;
+  /** The title showing. One place for the slides and the dots, so both agree when the list gets shorter. */
+  const at = count ? index % count : 0;
+  const current = featured[at];
 
   useEffect(() => {
     if (paused || count < 2) return;
@@ -58,25 +88,26 @@ export function Hero({ items }: { items: MetaPreview[] }) {
 
   if (!current) return <div className="hero hero--empty" />;
   return (
-    <section ref={section} className="hero" onPointerEnter={() => setHovered(true)} onPointerLeave={() => setHovered(false)} aria-roledescription="carousel" aria-label="Featured">
+    <section ref={section} className={`hero hero--${variant}`} onPointerEnter={() => setHovered(true)} onPointerLeave={() => setHovered(false)} aria-roledescription="carousel" aria-label="Featured">
       {featured.map((m, i) => (
         <HeroSlide
           key={m.id}
           meta={m}
-          active={i === index % count}
+          active={i === at}
           // Only the title showing and its neighbours hold their big picture; the rest wait their turn.
-          near={count < 3 || [0, 1, count - 1].includes((i - (index % count) + count) % count)}
+          near={count < 3 || [0, 1, count - 1].includes((i - at + count) % count)}
           live={live}
           hovered={hovered && active}
           onTrailer={setTrailer}
+          onTrailerDue={setTrailerDue}
           onTrailerEnd={() => count > 1 && setIndex((n) => (n + 1) % count)}
         />
       ))}
       {count > 1 && (
         <div className="hero__dots" role="tablist">
           {featured.map((m, i) => (
-            <button key={m.id} role="tab" aria-selected={i === index} aria-label={m.name} className={`hero__dot ${i === index ? 'is-on' : ''}`} onClick={() => setIndex(i)}>
-              {i === index && !paused && <span className="hero__dot-fill" style={{ animationDuration: `${ROTATE_MS}ms` }} />}
+            <button key={m.id} role="tab" aria-selected={i === at} aria-label={m.name} className={`hero__dot ${i === at ? 'is-on' : ''}`} onClick={() => setIndex(i)}>
+              {i === at && !paused && <span className="hero__dot-fill" style={{ animationDuration: `${trailerDue ? TRAILER_AUTO_MS : ROTATE_MS}ms` }} />}
             </button>
           ))}
         </div>
@@ -98,17 +129,19 @@ function HeroSound({ sound, volume, toggleSound, changeVolume }: TrailerSound) {
 }
 
 interface SlideProps {
-  meta: MetaPreview;
+  meta: HeroItem;
   active: boolean;
   near: boolean;
   /** Home is the screen in front and the banner is in view. */
   live: boolean;
   hovered: boolean;
   onTrailer: (on: boolean) => void;
+  /** This title, while it shows, has a trailer that will start by itself (or no longer has). */
+  onTrailerDue: (due: boolean) => void;
   onTrailerEnd: () => void;
 }
 
-function HeroSlide({ meta, active, near, live, hovered, onTrailer, onTrailerEnd }: SlideProps) {
+function HeroSlide({ meta, active, near, live, hovered, onTrailer, onTrailerDue, onTrailerEnd }: SlideProps) {
   const type = asMediaType(meta.type);
   const tmdb = useTmdb(meta.type, active ? meta.id : undefined);
   const trailersOn = useSettings((s) => s.settings.appearance.heroTrailers);
@@ -152,12 +185,23 @@ function HeroSlide({ meta, active, near, live, hovered, onTrailer, onTrailerEnd 
     return () => onTrailer(false);
   }, [active, showTrailer, onTrailer]);
 
+  // And knows when one is about to start by itself.
+  const due = active && trailersOn && !!trailerId && start === 'auto' && !played;
+  useEffect(() => {
+    if (!active) return;
+    onTrailerDue(due);
+    return () => onTrailerDue(false);
+  }, [active, due, onTrailerDue]);
+
   const background = tmdb.data?.backdrop ?? meta.background ?? meta.poster;
   const logo = meta.logo ?? tmdb.data?.logo;
   const rating = Number(meta.imdbRating);
   const year = meta.releaseInfo ?? (meta.year ? String(meta.year) : undefined);
   const genres = (meta.genres ?? tmdb.data?.details?.genres?.map((g) => g.name) ?? []).slice(0, 3);
   const overview = meta.description ?? tmdb.data?.details?.overview;
+  // Who is in it: from the credits that came with the one request made for the title on show.
+  // A slide that is not showing has asked for nothing, and names nobody.
+  const cast = useMemo(() => (active ? heroCast(tmdb.data?.details) : []), [active, tmdb.data]);
   const card = { metaId: meta.id, type, name: meta.name, poster: meta.poster, background: meta.background, logo, year };
 
   return (
@@ -182,7 +226,8 @@ function HeroSlide({ meta, active, near, live, hovered, onTrailer, onTrailerEnd 
       )}
       <div className="hero__shade" />
       <div className="hero__content">
-        {logo ? <Img src={logo} alt={meta.name} className="hero__logo" loading="eager" fallback={<h1 className="hero__title">{meta.name}</h1>} /> : <h1 className="hero__title">{meta.name}</h1>}
+        {meta.why && <div className="hero__why">{meta.why}</div>}
+        {logo ?<Img src={logo} alt={meta.name} className="hero__logo" loading="eager" fallback={<h1 className="hero__title">{meta.name}</h1>} /> : <h1 className="hero__title">{meta.name}</h1>}
         <div className="hero__meta">
           {rating > 0 && (
             <span className="hero__rating">
@@ -196,6 +241,27 @@ function HeroSlide({ meta, active, near, live, hovered, onTrailer, onTrailerEnd 
           ))}
         </div>
         {overview && <p className="hero__overview">{overview}</p>}
+        {/* Its place is held while TMDB is asked, so the text above does not jump when the names arrive. */}
+        {(cast.length > 0 || (active && tmdb.isLoading)) && (
+          <ul className="hero__cast" aria-label="Cast">
+            {cast.map((p) => (
+              <li key={p.id} className="hero__person">
+                <Img
+                  src={p.face}
+                  alt=""
+                  className="hero__face"
+                  loading="eager"
+                  fallback={
+                    <span className="hero__face hero__face--none" aria-hidden>
+                      {initials(p.name)}
+                    </span>
+                  }
+                />
+                <span className="hero__person-name">{p.name}</span>
+              </li>
+            ))}
+          </ul>
+        )}
         <div className="hero__actions">
           <Button variant="primary" size="lg" icon={<Play size={18} fill="currentColor" strokeWidth={0} />} onClick={() => void playTitle(type, meta.id, card)}>
             Play

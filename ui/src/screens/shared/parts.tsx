@@ -4,6 +4,7 @@ import { catalogNeeds, genreOptions } from '../../addons/client';
 import type { ManifestCatalog } from '../../addons/types';
 import { BUILT_IN_TMDB_KEY, tmdbKeyId, useKeys } from '../../state/keys';
 import { Button, Empty } from '../../ui/controls';
+import { useSettings } from '../../state/settings';
 
 /** Something that should have loaded did not (as opposed to loading and being empty). */
 export function LoadFailed({ title, onRetry, children }: { title: string; onRetry: () => void; children?: React.ReactNode }) {
@@ -47,8 +48,11 @@ export function GenreChips({ catalog, value, onChange }: { catalog: ManifestCata
  * both to know whether TMDB can be asked at all and to ask again once the key changes.
  */
 export function useTmdbKeyId(): string | null {
-  return useKeys((s) => {
+  // With the language titles are shown in: answers in another language are other answers.
+  const language = useSettings((s) => s.settings.metadata.language);
+  const id = useKeys((s) => {
     const key = s.tmdbApiKey ?? BUILT_IN_TMDB_KEY;
     return key ? tmdbKeyId(key) : null;
   });
+  return id ? `${id}.${language}` : null;
 }

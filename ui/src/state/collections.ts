@@ -59,6 +59,7 @@ export interface Collection {
   backdropImageUrl?: string | null;
   pinToTop?: boolean;
   viewMode?: 'TABBED_GRID' | 'ROWS' | 'FOLLOW_LAYOUT' | string;
+  /** Carried by collection files from other apps and kept when they are saved again. ROVE does not read it. */
   showAllTab?: boolean;
   folders: CollectionFolder[];
 }
@@ -439,7 +440,7 @@ export const useCollections = create<CollectionsState>((set, get) => {
     },
     remove: (id) => commit(get().saved.filter((c) => c.id !== id)),
     create(title) {
-      const c: Collection = { id: uid('c'), title: title.trim() || 'New collection', pinToTop: false, viewMode: 'TABBED_GRID', showAllTab: true, folders: [] };
+      const c: Collection = { id: uid('c'), title: title.trim() || 'New collection', pinToTop: false, viewMode: 'TABBED_GRID', folders: [] };
       commit([...get().saved, c]);
       return c;
     },

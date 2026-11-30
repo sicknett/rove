@@ -46,7 +46,8 @@ export function AudioSection() {
       </Advanced>
 
       <SeeAlso>
-        Which language plays is under <SettingLink to="languages.audio">Subtitles &amp; languages</SettingLink>.
+        Which language plays, its fallbacks, and whether <SettingLink to="languages.animeAudio">anime plays dubbed or in the original</SettingLink> are under{' '}
+        <SettingLink to="languages.audio">Subtitles &amp; languages</SettingLink>.
       </SeeAlso>
     </>
   );

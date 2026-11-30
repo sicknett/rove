@@ -41,7 +41,7 @@ function mark(key: string, at: number, extra: Partial<WatchedEntry> = {}): Watch
   return { key, metaId: r.metaId, type: r.type, season: r.season, episode: r.episode, at, ...extra };
 }
 
-const doc = (part: Partial<HistoryDoc>): HistoryDoc => ({ version: 1, progress: {}, watched: {}, library: {}, dismissed: {}, cards: {}, outbox: [], ...part });
+const doc = (part: Partial<HistoryDoc>): HistoryDoc => ({ version: 1, progress: {}, watched: {}, library: {}, favourites: {}, dropped: {}, dismissed: {}, cards: {}, outbox: [], ...part });
 
 beforeEach(async () => {
   stored.clear();

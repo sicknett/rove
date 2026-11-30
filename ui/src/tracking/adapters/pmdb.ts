@@ -4,12 +4,22 @@ import { pool } from '../../lib/http';
 import { isImdbId, parseId, watchKey } from '../../addons/ids';
 import type { ProgressEntry, WatchedEntry } from '../../state/history';
 import { flushIdMap, metaIdFor, tmdbFor } from '../idmap';
-import { parsePmdbTime, pmdb, PmdbError, type PmdbListItem, type PmdbPage, type PmdbResume, type PmdbTarget, type PmdbWatched } from '../pmdb';
-import { TrackerError, type PullResult, type PushResult, type TitleRef, type TrackerAccount, type TrackerAdapter, type WatchlistEntry } from '../types';
+import { parsePmdbTime, pmdb, PmdbError, type PmdbDropped, type PmdbListItem, type PmdbPage, type PmdbResume, type PmdbTarget, type PmdbWatched } from '../pmdb';
+import { TrackerError, type DroppedEntry, type PullResult, type PushResult, type TitleRef, type TrackerAccount, type TrackerAdapter, type WatchlistEntry } from '../types';
 
 /** PMDB resume ids by our watch key, from the last pull: needed to delete or replace one. */
 const resumeIds = new Map<string, string>();
 let watchlistId: string | null | undefined;
+/**
+ * The id each watchlist item has on the list (`movie:603` -> its item id), from the last read of
+ * the list: PublicMetaDB removes an item by that id, not by the title's TMDB id.
+ */
+const watchlistItemIds = new Map<string, string>();
+
+function rememberItemIds(items: PmdbListItem[]) {
+  watchlistItemIds.clear();
+  for (const it of items) if (it.id) watchlistItemIds.set(`${it.media_type}:${it.tmdb_id}`, String(it.id));
+}
 
 function key(account: TrackerAccount) {
   if (!account.apiKey) throw new TrackerError('unauthorized', 'No PublicMetaDB key');
@@ -68,6 +78,7 @@ async function allPages<T>(fetchPage: (page: number) => Promise<PmdbPage<T>>, ma
 export const pmdbAdapter: TrackerAdapter = {
   id: 'pmdb',
   name: 'PublicMetaDB',
+  reset: resetPmdbCaches,
 
   async pull(account) {
     const apiKey = key(account);
@@ -86,14 +97,25 @@ export const pmdbAdapter: TrackerAdapter = {
         watchlistId = undefined;
         const wlId = await listId(apiKey);
         if (wlId) wlItems = await pmdb.listItems(apiKey, wlId);
+        if (wlItems) rememberItemIds(wlItems);
       } catch (e) {
         if (e instanceof PmdbError && e.unauthorized) throw e;
         incomplete.push('watchlist');
       }
+      // So are the dropped shows: when they cannot be read, the ones kept here stay.
+      let droppedRows: PmdbDropped[] | null = null;
+      try {
+        const pages = await allPages<PmdbDropped>((page) => pmdb.droppedPage(apiKey, page), 10);
+        droppedRows = pages.items.filter((d) => d.media_type === 'tv');
+        if (!pages.complete) incomplete.push('dropped');
+      } catch (e) {
+        if (e instanceof PmdbError && e.unauthorized) throw e;
+        incomplete.push('dropped');
+      }
 
       // One id lookup per title, a few at a time.
       const titles = new Map<string, { id: number; kind: 'movie' | 'tv' }>();
-      for (const x of [...resume, ...watched, ...(wlItems ?? [])]) titles.set(`${x.media_type}:${x.tmdb_id}`, { id: x.tmdb_id, kind: x.media_type });
+      for (const x of [...resume, ...watched, ...(wlItems ?? []), ...(droppedRows ?? [])]) titles.set(`${x.media_type}:${x.tmdb_id}`, { id: x.tmdb_id, kind: x.media_type });
       const metaIds = new Map<string, string>();
       await pool([...titles.entries()], 6, async ([k, t]) => {
         metaIds.set(k, await metaIdFor(t.id, t.kind, apiKey));
@@ -140,7 +162,8 @@ export const pmdbAdapter: TrackerAdapter = {
         tmdbId: it.tmdb_id,
         addedAt: Date.parse(it.added_at ?? '') || undefined,
       }));
-      return { progress, watched: watchedEntries, watchlist, counts: { resume: resume.length, watched: watched.length }, incomplete };
+      const dropped: DroppedEntry[] | undefined = droppedRows?.map((d) => ({ metaId: metaIds.get(`${d.media_type}:${d.tmdb_id}`)!, type: 'series', tmdbId: d.tmdb_id, at: parsePmdbTime(d.created) ?? undefined }));
+      return { progress, watched: watchedEntries, watchlist, dropped, counts: { resume: resume.length, watched: watched.length }, incomplete };
     });
   },
 
@@ -212,7 +235,45 @@ export const pmdbAdapter: TrackerAdapter = {
       if (!id) return 'skip';
       const target = await targetFor(t, apiKey);
       if (!target) return noTarget(t);
-      await pmdb.removeListItem(apiKey, id, target.tmdbId);
+      const k = `${target.mediaType}:${target.tmdbId}`;
+      let itemId = watchlistItemIds.get(k);
+      if (!itemId) {
+        // Added during this run, or the list has not been read yet: ask for the ids now.
+        const items = await pmdb.listItems(apiKey, id);
+        rememberItemIds(items);
+        itemId = watchlistItemIds.get(k);
+        // Not on the list there: nothing to take off.
+        if (!itemId && items.some((it) => it.id)) return 'skip';
+        // A list whose items carry no id of their own: the title's number, as before.
+        itemId ??= String(target.tmdbId);
+      }
+      await pmdb.removeListItem(apiKey, id, itemId);
+      watchlistItemIds.delete(k);
+      return 'synced';
+    });
+  },
+
+  // A dropped show is hidden from Up Next, Progress and the calendar on PublicMetaDB too. It
+  // takes the show up again by itself when a newer episode is marked watched, or when the show
+  // is added to a list.
+  async dropShow(account, t) {
+    const apiKey = key(account);
+    return guard(async (): Promise<PushResult> => {
+      if (t.type !== 'series') return 'skip';
+      const target = await targetFor(t, apiKey);
+      if (!target) return noTarget(t);
+      await pmdb.dropShow(apiKey, target.tmdbId);
+      return 'synced';
+    });
+  },
+
+  async resumeShow(account, t: TitleRef) {
+    const apiKey = key(account);
+    return guard(async (): Promise<PushResult> => {
+      if (t.type !== 'series') return 'skip';
+      const target = await targetFor(t, apiKey);
+      if (!target) return noTarget(t);
+      await pmdb.undropShow(apiKey, target.tmdbId);
       return 'synced';
     });
   },
@@ -221,4 +282,5 @@ export const pmdbAdapter: TrackerAdapter = {
 export function resetPmdbCaches() {
   resumeIds.clear();
   watchlistId = undefined;
+  watchlistItemIds.clear();
 }

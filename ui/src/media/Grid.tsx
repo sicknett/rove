@@ -8,6 +8,8 @@ import { Skeleton } from '../ui/controls';
 
 const CARD_WIDTH = { small: 150, medium: 176, large: 210 } as const;
 const GAP = 22;
+/** What a row of the grid adds under its posters, by how many lines the captions have (none, one, two). */
+const CAPTION_ROOM = [14, 46, 64];
 
 function scrollParent(el: HTMLElement | null): HTMLElement | null {
   let n = el?.parentElement ?? null;
@@ -48,6 +50,8 @@ export function paging(q: { isLoading: boolean; isFetchingNextPage: boolean; has
 export function PosterGrid({ items, loading, hasMore, loadMore, loadFailed, progressOf }: Props) {
   const ref = useRef<HTMLDivElement>(null);
   const size = useSettings((s) => s.settings.appearance.cardSize);
+  // How many lines stand under each poster (its name, its year): a grid's rows are as tall as that.
+  const lines = useSettings((s) => (s.settings.appearance.showTitles ? 1 : 0) + (s.settings.appearance.showYear ? 1 : 0));
   const [width, setWidth] = useState(0);
   const [scrollEl, setScrollEl] = useState<HTMLElement | null>(null);
 
@@ -64,7 +68,7 @@ export function PosterGrid({ items, loading, hasMore, loadMore, loadFailed, prog
   const target = CARD_WIDTH[size];
   const columns = Math.max(2, Math.floor((width + GAP) / (target + GAP)));
   const cardWidth = width > 0 ? (width - GAP * (columns - 1)) / columns : target;
-  const rowHeight = cardWidth * 1.5 + 64;
+  const rowHeight = cardWidth * 1.5 + CAPTION_ROOM[lines];
   const placeholders = loading ? columns * 2 : 0;
   const total = items.length + placeholders;
   const rows = Math.ceil(total / columns);
@@ -103,7 +107,7 @@ export function PosterGrid({ items, loading, hasMore, loadMore, loadFailed, prog
                   return (
                     <div key={c} className="card card--poster">
                       <Skeleton className="card__frame card__frame--skeleton" />
-                      <Skeleton className="card__caption-skeleton" />
+                      {lines > 0 && <Skeleton className="card__caption-skeleton" />}
                     </div>
                   );
                 return (

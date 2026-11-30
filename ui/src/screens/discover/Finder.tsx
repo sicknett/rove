@@ -14,6 +14,7 @@ import { flatItems } from '../../data/hooks';
 import { useSourceItems } from '../../data/sources';
 import { paging, PosterGrid } from '../../media/Grid';
 import { discoverPage, tmdbImage, watchProviders, watchRegions } from '../../meta/tmdb';
+import { regionName, setWatchRegion, useWatchRegion } from '../../meta/region';
 import { discoverRequest } from '../../meta/tmdbSources';
 import { useScreen } from '../../nav/router';
 import { sourceKey } from '../../state/collections';
@@ -27,10 +28,11 @@ import { LoadFailed, useTmdbKeyId } from '../shared/parts';
 import {
   activeChips,
   activePreset,
+  activeTheme,
   applyPreset,
+  browseTitle,
   chosen,
   countLabel,
-  defaultRegion,
   describe,
   isNarrowed,
   kindOf,
@@ -53,6 +55,7 @@ import {
 import { MultiSelect } from './MultiSelect';
 import { SaveRow } from './SaveRow';
 import { useSurprise } from './useSurprise';
+import { useServerTitles } from '../../servers/library';
 
 const MINUTE = 60 * 1000;
 /** The grid follows a filter set this far (data/sources.ts stops a TMDB source after 20 pages of 20). */
@@ -62,26 +65,9 @@ const PROVIDERS_SHOWN = 30;
 
 const PRESET_ICON: Record<Preset['id'], typeof Award> = { acclaimed: Award, gems: Gem, short: Hourglass, nineties: Rewind, fresh: CalendarClock, documentaries: Camera, family: Users, classics: Landmark };
 
-const REGION_KEY = 'rove.watchRegion';
+/** Watch providers by number, as named by any country's list seen while the app runs. */
+const providerNames = new Map<number, string>();
 
-/** The country last picked for where to watch, on this computer. */
-function storedRegion(): string | null {
-  try {
-    const v = localStorage.getItem(REGION_KEY);
-    return v && /^[A-Z]{2}$/.test(v) ? v : null;
-  } catch {
-    return null;
-  }
-}
-
-const regionNames = typeof Intl.DisplayNames === 'function' ? new Intl.DisplayNames(['en'], { type: 'region' }) : null;
-const regionName = (code: string) => {
-  try {
-    return regionNames?.of(code) ?? code;
-  } catch {
-    return code;
-  }
-};
 
 interface Props {
   filters: DiscoverFilters;
@@ -100,7 +86,7 @@ export function Finder({ filters, onChange, modeSwitch }: Props) {
   // One source for everything below: the grid, the count, and the row "Save to Home" makes.
   const source = useMemo(() => toSource(filters, { kids }), [filters, kids]);
   const q = useSourceItems(source, screen.active);
-  const items = flatItems(q.data?.pages);
+  const items = useServerTitles(flatItems(q.data?.pages));
   const pages = paging(q);
   const totals = useQuery({
     queryKey: ['discover', 'totals', sourceKey(source), keyId],
@@ -115,7 +101,8 @@ export function Finder({ filters, onChange, modeSwitch }: Props) {
 
   // Where to watch. The country is the one in the filters when providers are chosen, else the one
   // last picked here, else the system's.
-  const [homeRegion, setHomeRegion] = useState(() => storedRegion() ?? defaultRegion(navigator.languages?.length ? navigator.languages : [navigator.language]));
+  // One country for the whole app (meta/region.ts), shared with the title page's "where to watch".
+  const homeRegion = useWatchRegion();
   const [opened, setOpened] = useState(false);
   const region = filters.region ?? homeRegion;
   const picked = filters.providers ?? [];
@@ -131,7 +118,11 @@ export function Finder({ filters, onChange, modeSwitch }: Props) {
     enabled: screen.active && !!keyId && opened,
     staleTime: 24 * 60 * MINUTE,
   });
-  const providerName = (id: number) => providers.data?.find((p) => p.provider_id === id)?.provider_name;
+  // A service keeps its number from country to country, but not every country has it: its name
+  // is remembered from wherever it was listed, so its chip still says "Hulu" (not "Provider 15")
+  // after the country is changed to one without it.
+  for (const p of providers.data ?? []) providerNames.set(p.provider_id, p.provider_name);
+  const providerName = (id: number) => providers.data?.find((p) => p.provider_id === id)?.provider_name ?? providerNames.get(id);
   const providerOptions = useMemo(() => {
     const all = providers.data ?? [];
     // The biggest services, and whatever is chosen even when it is not one of them. Not the
@@ -149,12 +140,7 @@ export function Finder({ filters, onChange, modeSwitch }: Props) {
     return all.sort((a, b) => a.label.localeCompare(b.label));
   }, [regions.data, region]);
   const changeRegion = (next: string) => {
-    setHomeRegion(next);
-    try {
-      localStorage.setItem(REGION_KEY, next);
-    } catch {
-      // Remembered for this run only.
-    }
+    setWatchRegion(next);
     if (picked.length) set({ region: next });
   };
 
@@ -171,6 +157,10 @@ export function Finder({ filters, onChange, modeSwitch }: Props) {
   const narrowed = isNarrowed(filters);
   const chips = activeChips(filters, { provider: providerName });
   const preset = activePreset(filters);
+  // Opened from a theme or decade tile on Search (or set to the same by hand): the page is
+  // called after it for as long as its filters are that set.
+  const theme = activeTheme(filters);
+  const heading = browseTitle(filters);
   const surprise = useSurprise(filters, kids);
   const reset = () => onChange(normalize({ kind: filters.kind }));
   const setOf = <T,>(choices: { value: string; set: T }[], value: string) => choices.find((c) => c.value === value)?.set;
@@ -178,7 +168,10 @@ export function Finder({ filters, onChange, modeSwitch }: Props) {
   return (
     <>
       <header className="page-head">
-        <h1 className="page-title">Discover</h1>
+        <div>
+          <h1 className="page-title">{heading ?? 'Discover'}</h1>
+          {theme && <p className="page-sub page-sub--note">{theme.about}</p>}
+        </div>
         <div className="page-head__controls">
           <Button variant="primary" icon={<Dices size={17} />} busy={surprise.busy} title="One good title at random from these filters" onClick={() => void surprise.next()}>
             Surprise me
@@ -260,7 +253,7 @@ export function Finder({ filters, onChange, modeSwitch }: Props) {
           {total !== undefined ? countLabel(total, kind) : totals.isError ? '' : 'Counting…'}
         </span>
         {chips.map((c) => (
-          <span key={c.key} className="chip chip--sm is-on chip--removable">
+          <span key={c.key} className="chip chip--sm is-on chip--removable" title={c.title}>
             {c.label}
             <button aria-label={`Remove ${c.label}`} title="Remove" onClick={() => onChange(c.without)}>
               <X size={12} />

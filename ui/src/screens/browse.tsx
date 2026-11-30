@@ -12,12 +12,12 @@ import { Button, Empty, Spinner } from '../ui/controls';
 import { tmdb, tmdbImage } from '../meta/tmdb';
 import { Img } from '../ui/Img';
 import { useCollections, folderSources, type CollectionSource } from '../state/collections';
-import { useSourceItems, blockerMessage, sourceBlocker, sourceLabel, sourceKey, sourceProviderName } from '../data/sources';
-import { tmdbKeyId } from '../state/keys';
+import { useSourceItems, useSourceAccess, blockerMessage, sourceBlocker, sourceLabel, sourceKey, sourceProviderName } from '../data/sources';
 import { asMediaType } from '../data/hooks';
 import { useCatalogSources } from '../servers/useSources';
 import { SMART_SOURCE, SmartList } from './home/SmartRows';
-import { GenreChips, LoadFailed } from './shared/parts';
+import { GenreChips, LoadFailed, useTmdbKeyId } from './shared/parts';
+import { useServerTitles } from '../servers/library';
 
 // Search and Discover have their own folders; the shell still finds them here.
 export { Search } from './search/Search';
@@ -37,7 +37,7 @@ function AddonCatalogPage({ addonId, type, catalogId, title, genre }: { addonId:
   const catalog = addon?.manifest.catalogs.find((c) => c.id === catalogId && c.type === type);
   const replace = useNav((s) => s.replace);
   const q = useCatalog(addonId, type, catalogId, { genre }, !!addon);
-  const items = flatItems(q.data?.pages);
+  const items = useServerTitles(flatItems(q.data?.pages));
   return (
     <div className="screen-pad">
       <header className="page-head">
@@ -88,7 +88,10 @@ interface Credit {
 }
 
 export function Person({ id, name }: { id: number; name?: string }) {
-  const q = useQuery({ queryKey: ['person', id, tmdbKeyId()], queryFn: () => tmdb<PersonDetails>(`/person/${id}`, { append_to_response: 'combined_credits' }), staleTime: 24 * 3600 * 1000 });
+  // The key as the page sees it change: a page opened before the key was there (or while it was
+  // a refused one) asks again once it is, instead of keeping "nothing" for a day.
+  const keyId = useTmdbKeyId();
+  const q = useQuery({ queryKey: ['person', id, keyId], queryFn: () => tmdb<PersonDetails>(`/person/${id}`, { append_to_response: 'combined_credits' }), enabled: !!keyId, staleTime: 24 * 3600 * 1000 });
   const p = q.data;
   const credits = useMemo(() => {
     const all = [...(p?.combined_credits?.cast ?? []), ...(p?.combined_credits?.crew ?? [])].filter((c) => c.poster_path);
@@ -122,12 +125,25 @@ export function Person({ id, name }: { id: number; name?: string }) {
           {p?.biography && <p className="person-head__bio">{p.biography}</p>}
         </div>
       </header>
-      {q.isLoading ? (
+      {!keyId ? (
+        <Empty
+          title="This needs a TMDB key"
+          action={
+            <Button variant="secondary" onClick={() => navigate({ name: 'settings', section: 'accounts' })}>
+              Open Accounts
+            </Button>
+          }
+        >
+          A person’s page and their titles come from TMDB. Add a key in Settings → Accounts.
+        </Empty>
+      ) : q.isLoading ? (
         <Spinner />
       ) : q.isError ? (
         <LoadFailed title="This page did not load" onRetry={() => void q.refetch()}>
           TMDB did not answer.
         </LoadFailed>
+      ) : !p ? (
+        <Empty title="TMDB has no page for this person" />
       ) : (
         <PosterGrid items={credits} />
       )}
@@ -148,6 +164,10 @@ export function CollectionPage({ id, folder }: { id: string; folder?: string }) 
   const collection = useCollections((s) => s.collections.find((c) => c.id === id));
   // The chosen source tab belongs to one folder: another folder starts on its first.
   const [tab, setTab] = useState({ folder, index: 0 });
+  // Whether a source can be read is asked of the stores below, when this draws. Keys, accounts,
+  // servers and addons change on other screens while this one waits in history: it draws again
+  // when they do, or "Sign in to Trakt" would still stand here after signing in.
+  useSourceAccess();
   const sourceIdx = tab.folder === folder ? tab.index : 0;
   if (!collection) return <Empty title="This collection no longer exists" />;
   const current = collection.folders.find((f) => f.id === folder);
@@ -226,7 +246,7 @@ export function CollectionPage({ id, folder }: { id: string; folder?: string }) 
 
 function SourceGrid({ source }: { source: CollectionSource }) {
   const q = useSourceItems(source);
-  const items = flatItems(q.data?.pages);
+  const items = useServerTitles(flatItems(q.data?.pages));
   const blocker = sourceBlocker(source);
   if (blocker) return <Blocked why={blocker} />;
   if (q.isLoadingError)
@@ -241,7 +261,7 @@ function SourceGrid({ source }: { source: CollectionSource }) {
 
 function SourceRow({ source }: { source: CollectionSource }) {
   const q = useSourceItems(source);
-  const items = flatItems(q.data?.pages);
+  const items = useServerTitles(flatItems(q.data?.pages));
   if (sourceBlocker(source) || (q.isSuccess && !items.length)) return null;
   return (
     <Row title={sourceLabel(source)} loading={q.isLoading} onNearEnd={() => q.hasNextPage && !q.isFetchingNextPage && !q.isFetchNextPageError && void q.fetchNextPage()}>

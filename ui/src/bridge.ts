@@ -16,7 +16,11 @@ type Outbound =
   | { t: 'now-playing'; state: 'playing' | 'paused' | 'stopped'; title?: string; subtitle?: string; artwork?: string; canNext?: boolean }
   | { t: 'open-folder'; which: 'logs' | 'screenshots' | 'data' }
   /** Close, run the update the shell downloaded and checked, and open again. */
-  | { t: 'install-update' };
+  | { t: 'install-update' }
+  /** Read a few of mpv's properties once (the shell's `READABLE` list); answered with `values`. */
+  | { t: 'query'; names: string[] }
+  /** Show a Windows notification (shell/src/notify.rs). A click on it is answered with `notification`. */
+  | { t: 'notify'; title: string; text: string; about?: string };
 
 export type Inbound =
   | { t: 'props'; v: Record<string, unknown> }
@@ -26,7 +30,11 @@ export type Inbound =
   | { t: 'media-key'; key: 'play' | 'pause' | 'next' | 'previous' | 'stop' }
   | { t: 'open'; url: string; title?: string }
   /** Whether the user's external player started, with a sentence to show. */
-  | { t: 'external-player'; ok: boolean; text: string };
+  | { t: 'external-player'; ok: boolean; text: string }
+  /** The answer to `query`: each property asked for and allowed, as mpv prints it. */
+  | { t: 'values'; v: Record<string, string> }
+  /** A notification asked for with `notify` was clicked; `about` is what that request said it was about. */
+  | { t: 'notification'; about: string | null };
 
 interface RoveBridge {
   platform: string;

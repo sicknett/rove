@@ -1,0 +1,7 @@
+/* Choosing the streaming services a person has (Settings): chips for the chosen ones, a search
+   box, the matches. Flat on the page: nothing here is boxed inside the settings row it sits in. */
+.services { display: grid; gap: 12px; width: 100%; min-width: 0; }
+.services__chosen { list-style: none; display: flex; flex-wrap: wrap; gap: 8px; margin: 0; padding: 0; }
+.services__found { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.services__note { font-size: 12.5px; line-height: 1.5; color: var(--ink-3); }
+.services .chip:disabled { opacity: 0.45; cursor: default; }

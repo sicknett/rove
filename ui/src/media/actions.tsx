@@ -1,11 +1,12 @@
-// What a title card can do from its menu: open, play, watchlist, watched marks, remove from
-// Continue Watching.
+// What a title card can do from its menu: open, play, watchlist, favourites, watched marks, stop
+// watching a show (or take it up again), remove from Continue Watching.
 
-import { Bookmark, BookmarkCheck, CheckCircle2, CircleSlash, Info, Play, X } from 'lucide-react';
+import { Ban, Bookmark, BookmarkCheck, CheckCircle2, CircleSlash, Heart, HeartOff, Info, Play, X } from 'lucide-react';
 import type { MenuItem } from '../ui/controls';
 import { titleKey, tmdbTitleNumber } from '../addons/ids';
 import { navigate } from '../nav/router';
 import { useHistory, WATCHED_PERCENT, type MediaType } from '../state/history';
+import { dropShow, isDropped, resumeShow, toggleFavourite } from '../library/favourites';
 import { toggleWatchlist } from '../library/watchlist';
 import { canonicalId, canonicalNow } from '../tracking/idmap';
 import { toast } from '../ui/toast';
@@ -35,6 +36,7 @@ export function titleMenu(t: CardTitle, extra: { onPlay?: () => void; continueKe
   const h = useHistory.getState();
   const id = canonicalNow(t.metaId, t.type);
   const inList = !!h.library[titleKey(id, t.type)];
+  const isFav = !!h.favourites[titleKey(id, t.type)];
   const isMovieWatched = t.type === 'movie' && !!h.watched[id];
   const items: (MenuItem | 'divider')[] = [];
   if (extra.onPlay) items.push({ label: extra.season !== undefined ? `Play S${extra.season} E${extra.episode}` : 'Play', icon: <Play size={16} />, onSelect: extra.onPlay });
@@ -45,6 +47,7 @@ export function titleMenu(t: CardTitle, extra: { onPlay?: () => void; continueKe
     icon: inList ? <BookmarkCheck size={16} /> : <Bookmark size={16} />,
     onSelect: () => void toggleWatchlist(t),
   });
+  items.push({ label: isFav ? 'Remove from favourites' : 'Add to favourites', icon: isFav ? <HeartOff size={16} /> : <Heart size={16} />, onSelect: () => void toggleFavourite(t) });
   if (t.type === 'movie') {
     items.push({
       label: isMovieWatched ? 'Mark as unwatched' : 'Mark as watched',
@@ -68,6 +71,11 @@ export function titleMenu(t: CardTitle, extra: { onPlay?: () => void; continueKe
           toast.success(`S${s} E${e} marked watched`);
         }),
     });
+  }
+  // A show can be dropped (it then stays out of Continue Watching and Upcoming), and taken up again.
+  if (t.type === 'series') {
+    const dropped = isDropped(t.metaId, t.type);
+    items.push('divider', dropped ? { label: 'Resume watching', icon: <Play size={16} />, onSelect: () => resumeShow(t) } : { label: 'Stop watching this show', icon: <Ban size={16} />, onSelect: () => void dropShow(t) });
   }
   if (extra.continueKey) {
     const key = extra.continueKey;

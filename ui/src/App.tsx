@@ -16,6 +16,8 @@ import { applyPlayerSettings, loadTrackMemory } from './player/prefs';
 import { onOpenRequest, startListening } from './player/store';
 import { titleFromUrl } from './format';
 import { setPip } from './player/pip';
+import { LivePlayer } from './live/player/LivePlayer';
+import { useLivePlayer } from './live/player/session';
 import { seedDefaultCollections, useCollections } from './state/collections';
 import { useHistory } from './state/history';
 import { useHomeLayout } from './state/homeLayout';
@@ -75,6 +77,10 @@ export function App() {
   const profilesLoaded = useProfiles((s) => s.loaded);
   const activeId = useProfiles((s) => s.activeId);
   const session = usePlayback((s) => s.session);
+  // A Live TV channel is playing (live/player). It never plays beside a film: starting either one
+  // ends the other (live/player/session.ts), and its player is only drawn while no film is.
+  const liveOn = useLivePlayer((s) => !!s.session) && !session;
+  const playing = !!session || liveOn;
   const addonsLoaded = useAddons((s) => s.loaded);
   const addonCount = useAddons((s) => s.addons.length);
   const appearance = useSettings((s) => s.settings.appearance);
@@ -150,11 +156,11 @@ export function App() {
 
   // While video plays, the page is see-through so mpv's picture shows beneath it.
   useEffect(() => {
-    document.documentElement.classList.toggle('is-playing', !!session);
+    document.documentElement.classList.toggle('is-playing', playing);
     // The page is see-through (and the video window shown) only while something plays.
-    send({ t: 'video', visible: !!session });
-    if (!session) setPip(false);
-  }, [session]);
+    send({ t: 'video', visible: playing });
+    if (!playing) setPip(false);
+  }, [playing]);
 
   // A new version is looked for shortly after start and twice a day while the app stays open.
   // Finding one only says so; installing is the user's choice (Settings → About).
@@ -200,7 +206,7 @@ export function App() {
   else
     body = (
       <>
-        <AppShell hidden={!!session} />
+        <AppShell hidden={playing} />
         <SourcesSheet />
         <ResumeDialog />
         <FindingOverlay />
@@ -210,9 +216,10 @@ export function App() {
   return (
     <QueryClientProvider client={queryClient}>
       <div className="app">
-        {(!profilesLoaded || !activeId || profileReady !== activeId || !addonsLoaded || showSetup !== false) && !session && bareTitleBar}
+        {(!profilesLoaded || !activeId || profileReady !== activeId || !addonsLoaded || showSetup !== false) && !playing && bareTitleBar}
         {body}
         {session && <Player />}
+        {liveOn && <LivePlayer />}
       </div>
       <ContextMenuHost />
       <ToastViewport />

@@ -11,7 +11,9 @@ import {
   RECENCY_FLOOR,
   SEED_MIN_WEIGHT,
   SEEDS_PER_KIND,
+  SEEDS_PER_SORT,
   seriesDepth,
+  SHOW_SEEDS,
   STRONG_DEPTH,
   tasteSignals,
   topGenres,
@@ -162,6 +164,44 @@ describe('buildTaste', () => {
     expect(a.seeds.movies[0].metaId).not.toBe(b.seeds.movies[0].metaId);
     expect(a.fingerprint).toBe(b.fingerprint);
     expect(a.fingerprint).not.toBe(c.fingerprint);
+  });
+
+  it('gives a film series one seed, its strongest film, and the places it frees to other titles', () => {
+    // Five films of one series in a week, then four other films.
+    const h = history({ watched: [...Array.from({ length: 5 }, (_, i) => film(`tt5${i}`, i)), ...Array.from({ length: 4 }, (_, i) => film(`tt${i + 1}`, 10 + i * 10))] });
+    const series = (s: { metaId: string }) => (s.metaId.startsWith('tt5') ? 'collection:256322' : undefined);
+    expect(buildTaste(h, NOW).seeds.movies.map((s) => s.metaId)).toEqual(['tt50', 'tt51', 'tt52', 'tt53', 'tt54', 'tt1']);
+    expect(buildTaste(h, NOW, { series }).seeds.movies.map((s) => s.metaId)).toEqual(['tt50', 'tt1', 'tt2', 'tt3', 'tt4']);
+    // Which series a seed is of is part of which titles the seeds are.
+    expect(buildTaste(h, NOW, { series }).fingerprint).not.toBe(buildTaste(h, NOW).fingerprint);
+  });
+
+  it('keeps two seeds of one sort at most: three cartoons of a kind do not speak for half a taste', () => {
+    const h = history({ watched: Array.from({ length: 8 }, (_, i) => film(`tt${i + 1}`, i)) });
+    // The first four films have nearly the same genres (some are "TV Movie" as well, which is a
+    // format; one is also a comedy); the fifth shares one genre with them, which is not the same
+    // sort; the rest have none known.
+    const of: Record<string, number[]> = { tt1: [16, 10751, 10770], tt2: [16, 10751], tt3: [16, 35, 10751, 10770], tt4: [16, 35, 10751], tt5: [35, 18] };
+    const genres = (s: { metaId: string }) => of[s.metaId];
+    expect(buildTaste(h, NOW, { genres }).seeds.movies.map((s) => s.metaId)).toEqual(['tt1', 'tt2', 'tt5', 'tt6', 'tt7', 'tt8']);
+    expect(SEEDS_PER_SORT).toBe(2);
+    // A history of one sort only is not cut down to two seeds: the rest follow the two.
+    const oneSort = history({ watched: Array.from({ length: 4 }, (_, i) => film(`tt${i + 1}`, i)) });
+    expect(buildTaste(oneSort, NOW, { genres: () => [27, 53] }).seeds.movies.map((s) => s.metaId)).toEqual(['tt1', 'tt2', 'tt3', 'tt4']);
+  });
+
+  it('keeps two more seeds for shows than for films, and knows the latest season watched', () => {
+    const h = history({
+      watched: [...Array.from({ length: 10 }, (_, i) => episodes(`tt20${i}`, 3, i)).flat(), { key: 'tt200:2:1', metaId: 'tt200', type: 'series', season: 2, episode: 1, at: ago(0) }],
+      progress: [resume('tt201:3:1', 0.2, 0, { metaId: 'tt201', type: 'series', season: 3, episode: 1 })],
+    });
+    const t = buildTaste(h, NOW);
+    expect(t.seeds.shows).toHaveLength(SHOW_SEEDS);
+    expect(SHOW_SEEDS).toBe(SEEDS_PER_KIND + 2);
+    expect(t.signals.find((s) => s.metaId === 'tt200')!.season).toBe(2);
+    // A season only started counts: the one before it is behind them.
+    expect(t.signals.find((s) => s.metaId === 'tt201')!.season).toBe(3);
+    expect(t.signals.find((s) => s.metaId === 'tt202')!.season).toBe(1);
   });
 
   it('finds nothing in an empty history', () => {

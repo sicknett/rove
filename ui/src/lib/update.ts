@@ -78,6 +78,15 @@ interface UpdateState {
   install: () => Promise<void>;
 }
 
+/**
+ * A quiet check (the one made as the app starts, and twice a day after) that could not reach the
+ * feed is made again after these waits. A PC that is still connecting when ROVE opens would
+ * otherwise hear nothing about a new version until the next scheduled check, half a day later.
+ */
+export const QUIET_RETRY_MS = [60_000, 5 * 60_000];
+let quietRetries = 0;
+let quietTimer: ReturnType<typeof setTimeout> | undefined;
+
 export const useUpdate = create<UpdateState>((set, get) => ({
   status: 'idle',
   current: __APP_VERSION__,
@@ -98,12 +107,21 @@ export const useUpdate = create<UpdateState>((set, get) => ({
         .then((p) => set({ selfUpdate: !!p.selfUpdate }))
         .catch(() => undefined);
     }
+    // Whatever this check finds, a retry still waiting from an earlier one is not needed.
+    if (quietTimer !== undefined) clearTimeout(quietTimer);
+    quietTimer = undefined;
     try {
       const release = await latestRelease();
+      quietRetries = 0;
       if (release && isNewer(release.version, get().current)) set({ status: 'available', release, error: null, checkedAt: Date.now() });
       else set({ status: 'current', release: null, error: null, checkedAt: Date.now() });
     } catch (e) {
-      if (!quiet) set({ status: 'error', error: e instanceof Error ? e.message : 'Could not check for updates.' });
+      if (!quiet) {
+        quietRetries = 0;
+        return set({ status: 'error', error: e instanceof Error ? e.message : 'Could not check for updates.' });
+      }
+      if (quietRetries < QUIET_RETRY_MS.length && quietTimer === undefined) quietTimer = setTimeout(() => ((quietTimer = undefined), void get().check(true)), QUIET_RETRY_MS[quietRetries++]);
+      else if (quietRetries >= QUIET_RETRY_MS.length) quietRetries = 0;
     }
   },
 

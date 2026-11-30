@@ -12,7 +12,8 @@ import { debouncedWriter, docs } from '../lib/native';
 import { profileDoc } from '../state/profiles';
 import { settingsNow } from '../state/settings';
 import { useHistory, type MediaType } from '../state/history';
-import { decide, orderStreams } from '../sources/select';
+import { decide, isPlayable } from '../sources/select';
+import { arrangeStreams, providerLeads, providerRanking } from '../sources/order';
 import { expectLoad, getPlayerState, knownPosition, patchPlayerState } from './store';
 import { serversFor } from '../servers';
 
@@ -93,15 +94,30 @@ interface LinksDoc {
   bingeByTitle: Record<string, string>;
 }
 
+/** How far the providers have got with one video's sources, for the loading screen's status line. */
+export interface Asking {
+  videoId: string;
+  /** Addons and media servers asked. */
+  total: number;
+  /** How many of them have answered, with sources or without. */
+  answered: number;
+  /** How many of those asked are media servers. */
+  servers: number;
+  /** Sources that can play, found so far. */
+  found: number;
+}
+
 interface PlaybackState {
   session: Session | null;
   picker: PickerState | null;
   resumePrompt: ResumePrompt | null;
   /** Sources are loading for this title with no picker open. Full-screen while nothing plays; a card in the player otherwise. */
   finding: PlayTarget | null;
+  /** The search that is running, as counted so far. Null once every provider has answered or it was cancelled. */
+  asking: Asking | null;
 }
 
-export const usePlayback = create<PlaybackState>(() => ({ session: null, picker: null, resumePrompt: null, finding: null }));
+export const usePlayback = create<PlaybackState>(() => ({ session: null, picker: null, resumePrompt: null, finding: null, asking: null }));
 
 let links: LinksDoc = { byVideo: {}, bingeByTitle: {} };
 let linksWriter = debouncedWriter((v) => docs.write(profileDoc('links'), v), 1000);
@@ -139,6 +155,7 @@ function cancelSearch() {
   search.abort.abort();
   settleSearch(search);
   search = null;
+  if (usePlayback.getState().asking) usePlayback.setState({ asking: null });
 }
 
 export async function loadLinks() {
@@ -264,13 +281,16 @@ export function startStream(target: PlayTarget, stream: SourcedStream, startAt: 
     mpv.set('sub-delay', 0);
     mpv.set('speed', 1);
   }
-  mpv.set('pause', false);
   expectLoad(startAt);
-  patchPlayerState({ error: null, loading: true, timePos: startAt, duration: 0, cacheTime: 0, eof: false, ...(newVideo ? { aspect: 'fit' } : null) });
+  patchPlayerState({ error: null, loading: true, started: false, timePos: startAt, duration: 0, cacheTime: 0, eof: false, ...(newVideo ? { aspect: 'fit' } : null) });
   const args: (string | number)[] = ['loadfile', stream.url, 'replace'];
   if (target.startPercent && target.startPercent > 0.5) args.push(-1, `start=${target.startPercent.toFixed(2)}%`);
   else if (startAt > 1) args.push(-1, `start=${startAt.toFixed(1)}`);
   mpv.command(...args);
+  // Unpaused only once the load has been asked for. The video before may be sitting at its end,
+  // where mpv holds the last frame paused (keep-open): unpaused there it runs into the end again
+  // and pauses again, and if that happens before the load is taken up the new video starts paused.
+  mpv.set('pause', false);
   usePlayback.setState({
     session: { id: sessionSeq++, target, stream, meta, streams: all.length ? all : [stream], startedAt: Date.now(), unattendedCount: unattended, reused },
     picker: null,
@@ -344,9 +364,16 @@ function findSources(target: PlayTarget, startAt: number, opts: PlayOptions, bac
   const s = settingsNow();
   cancelSearch();
   const type = target.type === 'movie' ? 'movie' : 'series';
-  // The user's own media servers come first, then addons in the user's order.
+  // The user's own media servers come first, then addons as installed, unless the person has
+  // put the providers in an order of their own (sources/order.ts).
   const servers = serversFor(target.videoId).map((sv) => `server:${sv.id}`);
-  const order = [...servers, ...useAddons.getState().addons.map((a) => a.manifest.id)];
+  const order = providerRanking(
+    servers,
+    useAddons.getState().addons.map((a) => a.manifest.id),
+    s.sources,
+  );
+  /** Everything found so far as it is listed and picked from: ordered, capped, sources set aside by a quality preference last. */
+  const arrange = (streams: SourcedStream[]) => arrangeStreams(streams, order, s.sources);
   // Who fetchStreams will ask, to know who is still to answer.
   const waiting = [...servers, ...(target.videoId.startsWith('srv:') ? [] : addonsFor('stream', type, target.videoId).map((a) => a.manifest.id))];
   const total = streamAddonCount(type, target.videoId);
@@ -372,6 +399,7 @@ function findSources(target: PlayTarget, startAt: number, opts: PlayOptions, bac
   const me: Search = { videoId: target.videoId, abort: new AbortController(), total, answered: 0, decided: background || asking, timer: undefined, release };
   search = me;
   listed = { videoId: target.videoId, at: Date.now() };
+  usePlayback.setState({ asking: { videoId: target.videoId, total, answered: 0, servers: servers.length, found: 0 } });
   if (me.decided) release();
   if (background) {
     const p = usePlayback.getState().picker;
@@ -382,8 +410,19 @@ function findSources(target: PlayTarget, startAt: number, opts: PlayOptions, bac
   const graceSec = s.sources.pickerTimeoutSec > 0 ? s.sources.pickerTimeoutSec : DECIDE_GRACE_SEC;
   const tryDecide = () => {
     if (me.decided || me.abort.signal.aborted) return;
-    const ordered = orderStreams(found, order);
-    const d = decide({ ordered, addonOrder: order, waiting, graceOver, mode: s.sources.autoPlay, regex: s.sources.regex, bingeGroup: binge, preferBingeGroup: s.sources.preferBingeGroup });
+    const ordered = arrange(found);
+    const d = decide({
+      ordered,
+      addonOrder: order,
+      waiting,
+      graceOver,
+      mode: s.sources.autoPlay,
+      regex: s.sources.regex,
+      bingeGroup: binge,
+      preferBingeGroup: s.sources.preferBingeGroup,
+      quality: s.sources,
+      providerFirst: providerLeads(s.sources),
+    });
     if (d.action === 'wait') return;
     settleSearch(me);
     if (d.action === 'play') startStream(target, d.stream, startAt, opts.meta, ordered, opts.unattended);
@@ -402,7 +441,8 @@ function findSources(target: PlayTarget, startAt: number, opts: PlayOptions, bac
       if (done) waiting.length = 0;
       if (streams) found = [...found, ...streams];
       else if (error) errors.push(`${addon.manifest.name} did not answer.`);
-      const ordered = orderStreams(found, order);
+      const ordered = arrange(found);
+      if (search === me) usePlayback.setState({ asking: done ? null : { videoId: target.videoId, total, answered: me.answered, servers: servers.length, found: ordered.filter(isPlayable).length } });
       const st = usePlayback.getState();
       if (st.picker && st.picker.target.videoId === target.videoId) {
         // A switcher that already shows a list keeps it until the new one has caught up.
@@ -423,7 +463,10 @@ function findSources(target: PlayTarget, startAt: number, opts: PlayOptions, bac
     },
     me.abort.signal,
   ).finally(() => {
-    if (search === me) search = null;
+    if (search === me) {
+      search = null;
+      if (usePlayback.getState().asking) usePlayback.setState({ asking: null });
+    }
     // Every addon is done, whatever the count said: never leave "finding" up with nothing pending.
     waiting.length = 0;
     tryDecide();

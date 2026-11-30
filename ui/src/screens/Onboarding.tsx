@@ -62,10 +62,10 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
         <div className="onboarding__option">
           <div>
             <h2 className="onboarding__option-title">Have a code from a friend?</h2>
-            <p className="onboarding__option-text">A friend can share their setup from Settings → Data → Create a code. You see what is in it before it is used.</p>
+            <p className="onboarding__option-text">A friend can share their setup from Settings → Data → Create a code, as a code or as a file. You see what is in it and tick what to use.</p>
           </div>
           <Button variant="secondary" icon={<KeyRound size={16} />} onClick={() => setUsingCode(true)}>
-            Enter code
+            Code or file
           </Button>
         </div>
 
@@ -77,7 +77,7 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
           <Button variant="secondary" icon={<FileUp size={16} />} onClick={() => file.current?.click()}>
             Restore
           </Button>
-          <input ref={file} type="file" accept=".json,application/json" hidden onChange={(e) => e.target.files?.[0] && void restore(e.target.files[0])} />
+          <input ref={file} type="file" accept=".json,application/json" hidden onChange={(e) => (e.target.files?.[0] && void restore(e.target.files[0]), (e.target.value = ''))} />
         </div>
 
         <div className="onboarding__foot">

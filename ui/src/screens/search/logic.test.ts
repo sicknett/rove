@@ -2,7 +2,9 @@ import { describe, expect, it } from 'vitest';
 import type { MetaPreview } from '../../addons/types';
 import type { PersonHit, TitleHit } from '../shared/hits';
 import {
+  addonResultsShown,
   addRecent,
+  everyoneFailed,
   forQuery,
   groupByType,
   isSettled,
@@ -280,8 +282,41 @@ describe('recent searches', () => {
     expect(next).not.toContain('q11');
   });
 
+  it('lets the finished text take the place of what was typed on the way to it', () => {
+    // A pause after "th" was remembered; the search that followed replaces it.
+    expect(addRecent(['th', 'dune'], 'the matrix')).toEqual(['the matrix', 'dune']);
+    expect(addRecent(['Dune', 'heat'], 'dune 2021')).toEqual(['dune 2021', 'heat']);
+    // Only the newest one: an older search that happens to start the same way stays.
+    expect(addRecent(['heat', 'th'], 'the matrix')).toEqual(['the matrix', 'heat', 'th']);
+    // The other way round is another search.
+    expect(addRecent(['the matrix'], 'the')).toEqual(['the', 'the matrix']);
+  });
+
   it('removes one and leaves the rest in place', () => {
     expect(removeRecent(['matrix', 'dune', 'heat'], 'DUNE')).toEqual(['matrix', 'heat']);
     expect(removeRecent(['matrix'], 'nothing')).toEqual(['matrix']);
+  });
+});
+
+describe('who answered, and whose answers are shown', () => {
+  it('leaves addon results out of a Kids profile only while TMDB can be searched', () => {
+    expect(addonResultsShown(false, true)).toBe(true);
+    expect(addonResultsShown(false, false)).toBe(true);
+    expect(addonResultsShown(true, true)).toBe(false);
+    // Without a key they are all there is to find.
+    expect(addonResultsShown(true, false)).toBe(true);
+  });
+
+  it('calls a search failed only when nobody that was asked answered', () => {
+    // One addon down, TMDB and another addon answered (with nothing): nothing was found.
+    expect(everyoneFailed({ tmdbAsked: true, tmdbFailed: false, catalogs: 2, catalogsFailed: 1 })).toBe(false);
+    expect(everyoneFailed({ tmdbAsked: false, tmdbFailed: false, catalogs: 2, catalogsFailed: 1 })).toBe(false);
+    expect(everyoneFailed({ tmdbAsked: true, tmdbFailed: true, catalogs: 1, catalogsFailed: 1 })).toBe(true);
+    expect(everyoneFailed({ tmdbAsked: true, tmdbFailed: true, catalogs: 0, catalogsFailed: 0 })).toBe(true);
+    expect(everyoneFailed({ tmdbAsked: false, tmdbFailed: false, catalogs: 1, catalogsFailed: 1 })).toBe(true);
+    // A failure left over from a source that is not asked now does not count.
+    expect(everyoneFailed({ tmdbAsked: false, tmdbFailed: true, catalogs: 1, catalogsFailed: 0 })).toBe(false);
+    // Nobody to ask is not a failure.
+    expect(everyoneFailed({ tmdbAsked: false, tmdbFailed: false, catalogs: 0, catalogsFailed: 0 })).toBe(false);
   });
 });

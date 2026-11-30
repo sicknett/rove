@@ -4,6 +4,8 @@
 import type { MetaPreview } from '../../addons/types';
 import { asMediaType } from '../../data/hooks';
 import { PosterCard } from '../../media/cards';
+import { useNearViewport } from '../../media/Row';
+import { tmdbImage } from '../../meta/tmdb';
 import { navigate } from '../../nav/router';
 import { Img } from '../../ui/Img';
 import { Skeleton } from '../../ui/controls';
@@ -53,6 +55,39 @@ interface TileProps {
   /** A hue, 0 to 360, for a tile that is told apart by its colour (genres). Without it the tile is neutral. */
   hue?: number;
   onClick: () => void;
+}
+
+/**
+ * A theme on Search: a still from one of its titles under the theme's colour, its name set large.
+ * The tile has its shape and colour from the first frame; the picture (a small TMDB image, asked
+ * for once the tile is near the screen) fades in over it, and a tile whose picture never comes
+ * is still a finished tile.
+ */
+export function ThemeTile({ name, about, hue, art, onClick }: { name: string; about: string; hue: number; art?: string; onClick: () => void }) {
+  const [ref, near] = useNearViewport<HTMLButtonElement>('500px');
+  return (
+    <button ref={ref} data-nav className="theme" style={{ ['--tile-h' as string]: hue }} aria-label={`${name}: ${about}`} onClick={onClick}>
+      {/* 300 wide covers the tile up to 125% display scaling; a display scaled to 150% or more takes the next size up. */}
+      {near && art && <Img src={tmdbImage(art, 'w300')} srcSet={`${tmdbImage(art, 'w300')} 300w, ${tmdbImage(art, 'w500')} 500w`} sizes="230px" loading="eager" className="theme__img" />}
+      <span className="theme__wash" />
+      <span className="theme__text">
+        <span className="theme__name">{name}</span>
+        <span className="theme__about">{about}</span>
+      </span>
+    </button>
+  );
+}
+
+/** A decade on Search: its name, with its two digits large and faint behind. */
+export function DecadeTile({ decade, hue, onClick }: { decade: number; hue: number; onClick: () => void }) {
+  return (
+    <button data-nav className="decade" style={{ ['--tile-h' as string]: hue }} onClick={onClick}>
+      <span className="decade__name">{decade}s</span>
+      <span className="decade__ghost" aria-hidden>
+        {String(decade).slice(2)}
+      </span>
+    </button>
+  );
 }
 
 /** A flat tile: a name, perhaps a line under it, one click. */

@@ -20,6 +20,7 @@ Screenshots: [`docs/screenshots`](docs/screenshots).
 - [x] `cacheMaxAge` honoured; one network request shared by every caller asking for the same thing
 - [x] Catalogs that need a required extra stay off Home; search catalogs feed Search
 
+- [~] Share your setup: choose each addon, collection, settings group, profile, key and server; save as a file; the receiver chooses what to take and adds or replaces (live with made-up data; not yet between two PCs)
 ## 1b. Media servers (like Strand and Infuse)
 - [~] Jellyfin and Emby: sign in (password or Quick Connect), libraries as rows and catalogs, direct play, progress reported to the server
 - [~] Plex: sign in with a Plex account (PIN link), pick a server, best address found automatically, libraries, direct play, timeline reported to Plex
@@ -27,6 +28,8 @@ Screenshots: [`docs/screenshots`](docs/screenshots).
 - [~] Servers and addons side by side: one Home, one Continue Watching, one search (server results first), server copies as sources marked "Your server"
 - [ ] Transcoding for files the player cannot open directly (direct play covers what mpv plays, which is nearly everything)
 
+- [~] Plex account sign-in with several servers; Emby Connect; local and remote address with fallback; status per address; sign-ins per profile; a Home row per server
+- [~] Badge on posters for titles on a server, only show my servers' content, server artwork, track only with my tracking service (built against documented answers; no real server tried)
 ## 2. Profiles
 - [x] Up to 6 profiles, each with its own Home layout, history, PublicMetaDB account and preferences
 - [x] Profile picker (skipped when there is one profile without a PIN, or "open last" is on)
@@ -54,6 +57,10 @@ Screenshots: [`docs/screenshots`](docs/screenshots).
 - [x] Rows scroll by round arrow buttons, the wheel or trackpad, or by clicking and dragging with the mouse (a drag carries on a little and rests on a card; it never opens the card it ended on)
 - [x] "See all" opens the full catalog
 
+- [x] Rows made for you read the whole history: new seasons, film series you started, people you return to, genre pairs you watch, acclaimed, hidden gems, today's pick, on your services, worth a rewatch; a reason on every title; a daily personal banner (seen with a real history)
+- [x] Edit Home in place: drag or Alt+arrows, hide, rename, per-row style, banner stars, add rows (addon catalogs by genre or year, TMDB charts, TMDB lists by link, lists, saved searches), Undo
+- [~] Upcoming / Airing this week row, From your favourites row, Continue Watching limit, hide titles not out yet
+- [~] Banner: cast, card style, a second source; posters: titles and year switchable, episodes-left badge, preview delay
 ## 4. Search and Discover
 - [x] Search before typing: recent searches (remove one, clear all), Trending now, genre tiles for movies or shows that open Discover, popular people this week
 - [x] Search as you type (TMDB first, then what addons and media servers add): best match on top with Play, Details and Watchlist; rows for Movies, Shows, People, On your servers, In your library and From your addons; chips for All, Movies, Shows, People; sort by best match, popular, newest or top rated
@@ -68,6 +75,7 @@ Screenshots: [`docs/screenshots`](docs/screenshots).
 - [x] Discover → Catalogs: every addon catalog with its genres, virtualised grid with infinite scroll
 - [ ] Search results from a media server seen with a real server
 
+- [x] Browse by genre, decade and 78 themes before typing; Discover filters by keyword (checked live against TMDB)
 ## 5. Title page
 - [x] Backdrop, logo art, rating, year, runtime, age rating, genres, tagline, overview
 - [x] Play / Resume with what is next ("Play S1 E3 · …"), Sources, Trailer, Watchlist, More
@@ -77,6 +85,9 @@ Screenshots: [`docs/screenshots`](docs/screenshots).
 - [~] Unaired episodes show their air date and do not play
 - [x] One id per title: history, watchlist and cards use the IMDb id when it is known; entries stored under `tmdb:` ids are moved over (checked on a copy of a real synced history)
 
+- [~] Ratings from IMDb, Rotten Tomatoes, Metacritic, TMDB, Letterboxd, Trakt and MyAnimeList through your MDBList key (live call not yet tried)
+- [x] About, Where to watch (JustWatch), Videos, Reviews, the rest of a film series; section switches; Play / Resume / Rewatch / Not out yet; Shuffle; hide episode spoilers; Specials switch; sources prepared when a page opens
+- [~] Favourites and "Stop watching this show", synced where the tracker can (no account tried)
 ## 6. Sources
 - [~] Every stream addon asked at once; results appear as they arrive, each addon's own order kept
 - [~] AIOStreams' formatted names and descriptions shown; badges for cached, resolution, HDR/DV, REMUX, codec, audio, size, service
@@ -87,6 +98,7 @@ Screenshots: [`docs/screenshots`](docs/screenshots).
 - [~] Open in an external player (mpv, VLC, MPC-HC); copy link
 - [x] Clear message and a way to Settings when no stream addon is installed
 
+- [~] Picture quality preferences (resolution cap, prefer HDR, never Dolby Vision) and your own source order
 ## 7. Player
 - [x] mpv under a transparent page: Direct3D 11, gpu-next, hardware decoding (picture checked on screen in windowed, maximized and full screen)
 - [x] Seek bar with buffered range, chapter ticks and names, skip-segment marks, hover time
@@ -113,6 +125,14 @@ Screenshots: [`docs/screenshots`](docs/screenshots).
 - [ ] Screenshot button (the command is ready; no button yet)
 - [ ] Upscaler and deband choices
 
+- [x] Autoplay moves to the next episode once per episode; "Are you still watching?" after three unattended episodes (checked in the app with a test addon)
+- [x] Suggestions when a film or series ends (seen in the app); [~] loading screen, up-next countdown length or wait for the end, post-credits note, sleep timer
+- [~] Subtitles: language fallbacks and regional kinds, standard / SDH / forced, anime dub or original, weight, edge, soft shadow or box, keep a styled file's look; Find subtitles from OpenSubtitles and SubDL (live calls not yet tried)
+## 7b. Live TV
+- [x] M3U playlists and Xtream sign-ins as providers; channels by category at once; a channel plays in a live player (checked with a public iptv-org playlist)
+- [~] Guide with now marker, list view, search, programme details, favourites, recents, hidden channels, groups, renaming, catch-up, reconnecting, refresh schedule (scale-tested with 20,000 channels and a 391 MB guide in a browser build)
+- [ ] Live TV rows on Home; the provider's films and series
+
 ## 8. Tracking
 - [x] Continue Watching and watched marks always saved on this PC, with no account needed
 - [~] Connect PublicMetaDB or MDBList with an API key (checked first, stored encrypted per profile)
@@ -138,6 +158,7 @@ Screenshots: [`docs/screenshots`](docs/screenshots).
 - [x] Navigation on the left or across the top
 - [~] Open the logs and screenshots folders; clear cache; clear local history (with confirmation)
 
+- [~] General: opening screen, navigation order and which entries show, new-episode notifications; Accounts: where the watchlist and favourites are kept, sync timing; Data: export tracking data, clear one thing at a time, copy a report
 ## 11. App
 - [x] Frameless window with ROVE title bar on every screen: drag to move, Snap, double-click to maximize, right-click window menu (WebView2 title-bar regions); resize from every edge including the top (checked with a scripted mouse drag)
 - [x] No flicker while resizing: the window paints ROVE's background, never paints over the video and page, and animations and blur pause during the resize
@@ -149,6 +170,6 @@ Screenshots: [`docs/screenshots`](docs/screenshots).
 - [x] Log file with playback events and mpv errors, never addon links or keys
 - [x] Portable build with Start menu and Desktop shortcuts
 - [x] Installer: per-user Setup.exe (no admin), Start menu and optional desktop shortcut, Apps list uninstaller, WebView2 check, updates in place keeping your data, uninstall asks before removing data (install, upgrade and uninstall checked silently)
-- [ ] Code signing (no SmartScreen warning)
+- [x] Code signing: program, Setup and uninstaller signed and timestamped (Azure Artifact Signing)
 - [x] Update check at start and in Settings → About; the button downloads the new Setup straight through the browser, with no web page to click through (unsigned builds)
-- [~] Installing the update from inside the app (signed download, install, reopen): works end to end, but only safe in code-signed builds, so it is a build option that is off for now
+- [~] Installing the update from inside the app (signed download, install, reopen): on in signed builds from 0.4.0; first tried for real with the next release

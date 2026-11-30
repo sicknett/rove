@@ -4,9 +4,8 @@
 import { useRef, useState } from 'react';
 import { Download, FolderOpen, KeyRound, Share2, Trash2, Upload } from 'lucide-react';
 import { readBackup, restoreBackup, saveBackup } from '../../lib/backup';
-import { useQueryClient } from '@tanstack/react-query';
-import { invalidate } from '../../lib/http';
 import { send } from '../../bridge';
+import { ClearGroup, ExportGroup, ReportRow } from './dataTools';
 import { useHistory } from '../../state/history';
 import { useProfiles } from '../../state/profiles';
 import { trackerName, useTracker } from '../../tracking/sync';
@@ -17,7 +16,6 @@ import { Group, SettingRow } from './parts';
 import { CreateCodeDialog, UseCodeDialog } from './share';
 
 export function DataSection() {
-  const qc = useQueryClient();
   const [confirm, setConfirm] = useState(false);
   const [withKeys, setWithKeys] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -25,8 +23,7 @@ export function DataSection() {
   // A chosen backup waits here until the user confirms: restoring replaces this PC's setup.
   const [chosen, setChosen] = useState<ReturnType<typeof readBackup> | null>(null);
   const [restoring, setRestoring] = useState(false);
-  // Sharing with a code: its own switch for keys, off every time this page opens.
-  const [shareKeys, setShareKeys] = useState(false);
+  // Sharing a setup: what goes into it is ticked in the window itself, afresh every time.
   const [sharing, setSharing] = useState<'create' | 'use' | null>(null);
   const tracker = useTracker((s) => s.account?.provider);
   // Named once there is more than one profile, so it is clear whose history goes.
@@ -90,12 +87,9 @@ export function DataSection() {
 
       <Group
         title="Share your setup"
-        note="A code gives a friend your addons, profiles, settings, Home layout and collections. ROVE encrypts a copy on this PC and keeps it at paste.unredacted.org (privatebin.net if that one does not answer) for up to a week. Those services cannot read it: the key is only in the code, so only someone with the code can. Addon links are shared as they are, and a link can carry that addon’s configuration and its keys. Watch history, recent searches and profile PINs stay on this PC."
+        note="You tick what a friend gets: which addons, collections and lists, the Home layout, which settings, profiles, and, only if you add them, API keys and media servers. As a code, ROVE encrypts a copy on this PC and keeps it at paste.unredacted.org (privatebin.net if that one does not answer) for up to a week. Those services cannot read it: the key is only in the code, so only someone with the code can. As a file, nothing is uploaded and you send it yourself. Addon links are shared as they are, and a link can carry that addon’s configuration and its keys. Tracker sign-ins, watch history, recent searches and profile PINs always stay on this PC."
       >
-        <SettingRow id="data.shareKeys">
-          <Switch checked={shareKeys} onChange={setShareKeys} label="Include API keys and sign-ins" />
-        </SettingRow>
-        <SettingRow id="data.shareCreate" hint={shareKeys ? 'Makes a code for your setup with your keys and sign-ins. You see what is shared before anything is sent.' : 'Makes a code for your setup, without keys or sign-ins. You see what is shared before anything is sent.'}>
+        <SettingRow id="data.shareCreate">
           <Button variant="secondary" icon={<Share2 size={16} />} onClick={() => setSharing('create')}>
             Create a code…
           </Button>
@@ -107,24 +101,15 @@ export function DataSection() {
         </SettingRow>
       </Group>
 
-      <Group title="Storage">
-        <SettingRow id="data.cache">
-          <Button
-            variant="secondary"
-            onClick={() => {
-              qc.clear();
-              invalidate('');
-              toast.success('Cache cleared');
-            }}
-          >
-            Clear cache
-          </Button>
-        </SettingRow>
+      <ExportGroup />
+
+      <Group title="Folders and reports">
         <SettingRow id="data.logs">
           <Button variant="ghost" icon={<FolderOpen size={16} />} onClick={() => send({ t: 'open-folder', which: 'logs' })}>
             Open folder
           </Button>
         </SettingRow>
+        <ReportRow />
         <SettingRow id="data.screenshots">
           <Button variant="ghost" icon={<FolderOpen size={16} />} onClick={() => send({ t: 'open-folder', which: 'screenshots' })}>
             Open folder
@@ -132,14 +117,16 @@ export function DataSection() {
         </SettingRow>
       </Group>
 
+      <ClearGroup />
+
       <Group title="Remove" tone="danger">
         <SettingRow
           id="data.clearHistory"
           label={profileName ? `Clear ${profileName}’s watch history on this PC` : undefined}
           hint={
             tracker
-              ? `Removes progress, watched marks and the local watchlist. ${trackerName(tracker)} is not touched, and fills them in again at the next sync.`
-              : 'Removes progress, watched marks and the local watchlist. No tracker is connected, so nothing can bring them back.'
+              ? `Removes progress, watched marks, the local watchlist and the list of dropped shows. Favourites are kept. ${trackerName(tracker)} is not touched, and fills in again what it holds at the next sync.`
+              : 'Removes progress, watched marks, the local watchlist and the list of dropped shows. Favourites are kept. No tracker is connected, so nothing can bring them back.'
           }
         >
           <Button variant="danger" icon={<Trash2 size={16} />} onClick={() => setConfirm(true)}>
@@ -148,7 +135,7 @@ export function DataSection() {
         </SettingRow>
       </Group>
 
-      <CreateCodeDialog open={sharing === 'create'} includeKeys={shareKeys} onClose={() => setSharing(null)} />
+      <CreateCodeDialog open={sharing === 'create'} onClose={() => setSharing(null)} />
       <UseCodeDialog open={sharing === 'use'} onClose={() => setSharing(null)} />
       <Dialog
         open={!!chosen}
@@ -197,7 +184,7 @@ export function DataSection() {
           </>
         }
       >
-        <p className="dialog__text">Progress, watched marks and the local watchlist for this profile are removed from this PC. This cannot be undone here.</p>
+        <p className="dialog__text">Progress, watched marks, the local watchlist and the list of dropped shows for this profile are removed from this PC. Favourites are kept. This cannot be undone here.</p>
       </Dialog>
     </>
   );

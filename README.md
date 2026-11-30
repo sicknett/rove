@@ -19,7 +19,8 @@ prompt) into `%LOCALAPPDATA%\Programs\ROVE`, adds ROVE to the Start menu (and th
 tick it), and appears in Settings → Apps for uninstalling. Running a newer Setup over an
 installed ROVE updates it and keeps everything you set up; close ROVE first.
 
-The installer is not code-signed yet, so Windows SmartScreen shows "Windows protected your PC":
+From 0.4.0 the program and the installer are code-signed (publisher: Precise Payroll LLC). A new
+publisher can still meet a SmartScreen notice until Windows has seen enough installs; if it shows,
 choose **More info → Run anyway**. ROVE needs Microsoft Edge WebView2, which Windows 11 and
 current Windows 10 already have; Setup says so and opens Microsoft's download page if it is
 missing.
@@ -30,13 +31,13 @@ they are kept for a later install.
 ### Updates
 
 ROVE looks for a new release when it starts, and Settings → About has **Check for updates**.
-In the current builds, which are not code-signed yet, the button opens the download page: close
-ROVE, run the Setup you download, and everything you set up stays in place.
-
-Code-signed builds can install the update themselves (the `self-update` build option): the app
-downloads the Setup, checks it against a release signature made with a key only the publisher
-holds (`shell/src/update.rs`), installs and reopens. That path is off for unsigned builds because
-Windows Defender treats an unsigned program that fetches and runs an installer as malware.
+From 0.4.0, which is code-signed, **Update** installs the new version itself: the app downloads
+the Setup, checks it against a release signature made with a key only the publisher holds
+(`shell/src/update.rs`) and its file hash, installs it and reopens. Everything you
+set up stays. Builds that are not code-signed (the `self-update` build option off) open the
+download instead, because Windows Defender treats an unsigned program that fetches and runs an
+installer as malware. Copies on 0.3.x download the 0.4.0 Setup through the browser once; run it
+and later updates install themselves.
 
 ## How it is put together
 

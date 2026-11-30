@@ -89,10 +89,12 @@ export function listOf<T>(data: T[] | null | undefined, service: string): T[] {
 }
 
 /**
- * Resume points go to Trakt, Simkl and MDBList as a "pause" at a percentage, capped here: past
- * 80 % those services may count a scrobble as watched. Whether a pause really does has not been
- * checked against each API, so the cap stays; a position pulled back at the cap is recognised as
- * ours (PullResult.resumeCap) instead of replacing the exact local one.
+ * Resume points go to Trakt, Simkl and MDBList as a paused scrobble at a percentage, capped
+ * here. Trakt needs the cap: its stop call (the one it documents for pausing) keeps anything
+ * under 80 % as a pause and marks the title watched from 80 % on. Simkl's reference says a pause
+ * never marks anything watched; MDBList's has not been checked, so the cap stays for all three.
+ * A position pulled back at the cap is recognised as ours (PullResult.resumeCap) instead of
+ * replacing the exact local one.
  */
 export const SCROBBLE_CAP_PERCENT = 79;
 

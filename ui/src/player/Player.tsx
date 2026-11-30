@@ -1,10 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ArrowLeft, AudioLines, Captions, ChevronRight, Gauge, MoreHorizontal, Info, Keyboard, ListVideo, Maximize, Minimize, MonitorPlay, Pause, Play, RotateCcw, RotateCw, SkipForward, Rows3, Volume1, Volume2, VolumeX, PictureInPicture2,
+  ArrowLeft, AudioLines, Captions, ChevronRight, Gauge, MoreHorizontal, Info, Keyboard, ListVideo, Maximize, Minimize, MonitorPlay, Moon, Pause, Play, RotateCcw, RotateCw, SkipForward, Rows3, Volume1, Volume2, VolumeX, PictureInPicture2,
 } from 'lucide-react';
 import { appWindow, mpv, send, subscribe } from '../bridge';
 import { useSettings, settingsNow } from '../state/settings';
-import { fetchStreams } from '../addons/client';
 import { episodeGuide } from '../data/hooks';
 import { watchKey } from '../addons/ids';
 import { useHistory } from '../state/history';
@@ -16,14 +15,23 @@ import { Scrubber } from './Scrubber';
 import { getPlayerState, knownPosition, patchPlayerState, usePlayer } from './store';
 import { TitleBar } from '../components/TitleBar';
 import { cancelFinding, forgetLink, openSwitcher, startStream, stopPlayback, usePlayback, type PlayTarget, type Session } from './session';
-import { markSessionWatched, rememberChoice, useDeadLinkRecovery, useNextEpisode, useProgressSaving, useSegments, useTrackSetup } from './runtime';
+import { markSessionWatched, rememberChoice, saveProgressNow, useDeadLinkRecovery, useNextEpisode, useProgressSaving, useSegments, useTrackSetup } from './runtime';
 import { activeSegment, endingStart, reachedEnd, type Segment } from './skips';
-import { episodeTarget, playEpisode } from './launch';
-import type { EpisodeRef } from '../library/continue';
+import { playEpisode, playTitle, prepareSources } from './launch';
+import { airTime, type EpisodeRef } from '../library/continue';
+import { SPOILER_CLASS, useSpoilers } from '../screens/title/useSpoilers';
+import { isForced, rememberTracks } from './prefs';
 import { toast } from '../ui/toast';
 import { setPip, usePip } from './pip';
+import { tmdbImage } from '../meta/tmdb';
+import { becauseLine, suggestionsFrom, suggestionsShow, SUGGESTIONS_LINGER_MS, SUGGESTIONS_WAIT_MS, type Suggestion } from './after';
+import { CreditsNote, SleepChip, SleepMenu, SleepNotice, SuggestionsCard, useCreditsNote, useCreditsScene, useReached, useSleepLabel, useSuggestions } from './Ending';
+import { askingLine } from './loading';
+import { LoadingScreen, useLoadingScreen } from './LoadingScreen';
+import { dueByClock, sleepTimerNow, stopsAtEnd, useSleep, type SleepFired } from './sleep';
+import { atEndOfFile, cardEyebrow, cardPhase, countdownLength, countdownTick, countsDown, creditsPlayOut, mayMoveOnByItself, type CardPhase } from './upnext';
 
-type MenuName = 'audio' | 'subs' | 'speed' | 'video' | 'more' | null;
+type MenuName = 'audio' | 'subs' | 'speed' | 'video' | 'sleep' | 'more' | null;
 const HIDE_AFTER_MS = 2800;
 
 export function Player() {
@@ -68,6 +76,44 @@ export function Player() {
   // The session object is replaced as sources arrive; handlers read the latest without being rebuilt.
   const live = useRef({ session, segments });
   live.current = { session, segments };
+
+  const playback = useSettings((s) => s.settings.playback);
+  const loadingScreen = useLoadingScreen();
+  const film = session.target.type === 'movie';
+
+  // The sleep timer. It is told which video plays (it counts episodes), and is gone with the player.
+  const sleepTimer = useSleep((s) => s.timer);
+  const sleepFired = useSleep((s) => s.fired);
+  /** A timer is waiting for this video to end, or has just stopped playback: nothing follows by itself. */
+  const sleepHolds = stopsAtEnd(sleepTimer) || sleepFired !== null;
+  useEffect(() => useSleep.getState().playing(session.target.videoId), [session.target.videoId]);
+  useEffect(() => () => useSleep.getState().reset(), []);
+
+  // A scene during or after a film's credits: said as the credits start, and never skipped past
+  // or covered by anything that comes up by itself.
+  const credits = useCreditsScene(session, playback.creditsSceneAlert || playback.endSuggestions || playback.skipCredits === 'auto');
+  const creditsNote = useCreditsNote(session, credits, segments, playback.creditsSceneAlert);
+
+  // Things to watch next, when this is a film or an episode nothing follows (so nothing else is
+  // queued). They come up with the credits, or only at the very end of the file when the
+  // credits have a scene or nobody could say whether they do.
+  const duration = usePlayer((s) => s.duration);
+  const endingAt = duration > 0 ? endingStart(segments, duration, playback.nextLeadSec) : Infinity;
+  const suggestWanted = playback.endSuggestions && !session.target.metaId.startsWith('link:') && !next && (film || (!!session.meta && session.target.season !== 0));
+  const suggestions = useSuggestions(session, suggestWanted, endingAt);
+  /** The session whose suggestions the person sent away. */
+  const [dismissed, setDismissed] = useState(0);
+  /** The session whose file has ended and is held on its last frame for the suggestions. */
+  const [endHold, setEndHold] = useState(0);
+  const pastEnding = useReached(session.id, suggestWanted ? suggestionsFrom(endingAt, !credits.known || !!credits.scene) : Infinity);
+  const suggestionsOpen = suggestionsShow({
+    wanted: suggestWanted,
+    ready: suggestions.state === 'ready' && suggestions.items.length > 0,
+    dismissed: dismissed === session.id,
+    sleepStopped: sleepFired !== null,
+    atEnd: endHold === session.id,
+    pastStart: pastEnding,
+  });
 
   // Windows media controls: what is playing, and the keys.
   useEffect(() => {
@@ -131,14 +177,37 @@ export function Player() {
     stopPlayback();
   }, []);
 
+  /**
+   * The sleep timer has run out. By the clock: the video is paused where it is and its place is
+   * saved and queued for the tracker, as when a person stops. At the end of a video there is
+   * nothing to pause (mpv holds the last frame) and the video has been marked watched already.
+   * Either way the timer is off afterwards and a notice says what happened.
+   */
+  const fireSleep = useCallback((why: SleepFired) => {
+    if (why === 'time') {
+      // Something on its way to replace this video (the next episode being found) would start
+      // playing after the pause: it is called off too.
+      if (usePlayback.getState().finding) cancelFinding();
+      mpv.set('pause', true);
+      saveProgressNow(live.current.session);
+    }
+    useSleep.getState().fire(why);
+    setMenu(null);
+  }, []);
+
   const playNext = useCallback(
     async (auto: boolean) => {
       const { session: sess, segments: segs } = live.current;
       if (!next || !sess.meta || startingNext.current === sess.id) return;
+      // A sleep timer that stops after this video: nothing starts the next one but the person.
+      if (auto && (stopsAtEnd(sleepTimerNow()) || useSleep.getState().fired)) return;
+      // Moving on by itself only from a video that has been watched towards its end: a trigger
+      // left over from the episode before never skips the one that has just started.
+      const { pos, dur } = knownPosition();
+      if (auto && !mayMoveOnByItself(pos, dur)) return;
       startingNext.current = sess.id;
       // Moving on during the credits (or once the next-episode card would show) is finishing the
       // episode, even short of the share of it that counts as watched by itself.
-      const { pos, dur } = knownPosition();
       if (dur > 0 && pos >= endingStart(segs, dur, settingsNow().playback.nextLeadSec)) markSessionWatched(sess);
       const unattended = auto && lastInput.current < sess.startedAt + 5000 ? sess.unattendedCount + 1 : 0;
       try {
@@ -166,7 +235,15 @@ export function Player() {
     // No length yet means the report is left over from the file before.
     if (!(dur > 0) || getPlayerState().loading) return;
     ended.current = session.id;
-    if (!reachedEnd(pos, dur)) {
+    const action = atEndOfFile({
+      reachedEnd: reachedEnd(pos, dur),
+      sleepStops: stopsAtEnd(sleepTimerNow()),
+      hasNext: !!next && !!session.meta,
+      autoPlayNext: settingsNow().playback.autoPlayNext,
+      // Still on their way counts: the end waits a moment for them (below).
+      suggestions: suggestWanted && suggestions.state !== 'none' && dismissed !== session.id,
+    });
+    if (action === 'broke') {
       // The data ran out well short of the length: the stream broke off. Shown as a failure,
       // with Retry picking up from here, and the link is not worth reusing.
       forgetLink(session.target.videoId, session.stream.url);
@@ -174,13 +251,63 @@ export function Player() {
       return;
     }
     markSessionWatched(session);
-    if (next && session.meta) {
-      // With auto-play off the next-episode card stays up and offers it.
-      if (settingsNow().playback.autoPlayNext) void playNext(true);
+    if (action === 'sleep') fireSleep('end');
+    else if (action === 'next') void playNext(true);
+    else if (action === 'suggest') setEndHold(session.id);
+    else if (action === 'leave') exit();
+    // 'offer-next': with auto-play off the next-episode card stays up and offers it.
+  }, [eof, session.id]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Held on the last frame for the suggestions. Sent away, or none after all: back, as when
+  // nothing is offered. Still on their way: only so long. Up and nobody choosing: the player
+  // does not sit on a still picture all night. The wait ends with the session and the player.
+  useEffect(() => {
+    if (endHold !== session.id) return;
+    if (dismissed === session.id || suggestions.state === 'none' || !suggestWanted) return exit();
+    const leave = () => {
+      // One of them was chosen and is on its way (or asks which source, or whether to resume).
+      const st = usePlayback.getState();
+      if (st.session?.id !== session.id || st.finding || st.picker || st.resumePrompt) return;
+      exit();
+    };
+    const id = window.setTimeout(leave, suggestions.state === 'ready' ? SUGGESTIONS_LINGER_MS : SUGGESTIONS_WAIT_MS);
+    return () => window.clearTimeout(id);
+  }, [endHold, session.id, suggestions.state, dismissed, suggestWanted, exit]);
+
+  // A sleep timer in minutes: looked at every second while it is set, and when the window comes
+  // back into view (a hidden page's timers run slow). Turning it off, or closing the player, ends this.
+  useEffect(() => {
+    if (sleepTimer.kind !== 'minutes') return;
+    const check = () => {
+      if (dueByClock(sleepTimerNow(), Date.now())) fireSleep('time');
+    };
+    check();
+    const id = window.setInterval(check, 1000);
+    document.addEventListener('visibilitychange', check);
+    return () => {
+      window.clearInterval(id);
+      document.removeEventListener('visibilitychange', check);
+    };
+  }, [sleepTimer, fireSleep]);
+
+  // The timer's notice goes when the person starts the video again, by whatever means.
+  const sleepPaused = useRef(false);
+  useEffect(() => {
+    if (sleepFired !== 'time') {
+      sleepPaused.current = false;
       return;
     }
-    exit();
-  }, [eof, session.id]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (pause) sleepPaused.current = true;
+    else if (sleepPaused.current) useSleep.getState().clearFired();
+  }, [sleepFired, pause]);
+
+  const playSuggestion = useCallback((s: Suggestion) => {
+    const { session: sess, segments: segs } = live.current;
+    // Moving on during the credits is finishing the film, as with the next episode.
+    const { pos, dur } = knownPosition();
+    if (dur > 0 && pos >= endingStart(segs, dur, settingsNow().playback.nextLeadSec)) markSessionWatched(sess);
+    void playTitle(s.type, s.metaId, { name: s.name, poster: tmdbImage(s.posterPath, 'w342'), background: tmdbImage(s.backdropPath, 'w1280') });
+  }, []);
 
   useEffect(() => {
     return subscribe((m) => {
@@ -209,7 +336,11 @@ export function Player() {
     [next, playNext, poke],
   );
 
-  useAutoSkip(activeSeg, skipSegment);
+  // Credits are not skipped by themselves over a scene that is marked in or after them, nor
+  // into the next episode when that is to wait for this one to end (the setting, or a sleep timer).
+  // (While the answer about such a scene is still on its way, which is a moment at the start of
+  // a film, the credits are not skipped either.)
+  useAutoSkip(activeSeg, skipSegment, creditsPlayOut({ scene: !!credits.scene, scenePending: credits.pending, hasNext: !!next, waitForEnd: playback.nextWaitForEnd, sleepHolds }));
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -279,16 +410,19 @@ export function Player() {
           const idx = subs.findIndex((t) => t.id === s.sid);
           const nextSub = idx + 1 < subs.length ? subs[idx + 1].id : 'no';
           mpv.set('sid', nextSub);
-          // Remembered for the show, like a pick from the menu.
+          // Remembered for the show, like a pick from the menu. Cycling to off keeps which track it
+          // was, as the menu's switch does, so turning them on again brings the same one back.
           rememberChoice(live.current.session, 'sub', nextSub);
+          const shown = idx >= 0 ? subs[idx] : undefined;
+          if (nextSub === 'no' && shown && live.current.session) rememberTracks(live.current.session.target.metaId, { subLang: shown.lang, subTitle: shown.title, forced: isForced(shown) });
           break;
         }
         case 'p':
           setPip(!pip);
           break;
         case 'Escape':
-          // Speed and Picture opened out of More: Escape goes back to it, then closes it.
-          if (menu === 'speed' || menu === 'video') setMenu('more');
+          // Speed, Picture and Sleep timer opened out of More: Escape goes back to it, then closes it.
+          if (menu === 'speed' || menu === 'video' || menu === 'sleep') setMenu('more');
           else if (menu) setMenu(null);
           else if (s.window.fullscreen) appWindow.fullscreen(false);
           else if (pip) setPip(false);
@@ -345,19 +479,25 @@ export function Player() {
   };
 
   const onWheel = (e: React.WheelEvent) => {
-    if ((e.target as HTMLElement).closest('.menu, .sheet')) return;
+    // Menus, sheets, dialogs and their dropdowns scroll their own lists. They are drawn outside
+    // the player, but their events still pass through here.
+    if ((e.target as HTMLElement).closest('.menu, .overlay, .popover')) return;
     const s = getPlayerState();
     showFlash(e.deltaY < 0 ? 'forward' : 'back', `${setVolume(s.volume + (e.deltaY < 0 ? 5 : -5))}%`);
     poke();
   };
 
-  const moreOpen = menu === 'more' || menu === 'speed' || menu === 'video';
+  const moreOpen = menu === 'more' || menu === 'speed' || menu === 'video' || menu === 'sleep';
   const t = session.target;
   const epLabel = t.type === 'series' && t.season !== undefined ? `S${t.season} E${t.episode}${t.episodeTitle ? ` · ${t.episodeTitle}` : ''}` : undefined;
 
   return (
     <div className={`player${shown ? '' : ' player--idle'}${pip ? ' player--pip' : ''}`} onPointerMove={poke} onPointerDown={poke} onWheel={onWheel}>
       <div className="player__surface" onClick={onSurfaceClick} onPointerDown={onSurfacePointerDown} onPointerMove={onSurfacePointerMove} />
+
+      {/* While the stream opens: under the controls, so Back stays in reach. Decided from the
+          player's own state (loading.ts), so it is gone with the first frame. */}
+      {loadingScreen.visible && loadingScreen.status && <LoadingScreen status={loadingScreen.status} inPlayer />}
 
       <div className="player__scrim player__scrim--top" />
       <div className="player__scrim player__scrim--bottom" />
@@ -372,9 +512,10 @@ export function Player() {
           {t.logo && !epLabel ? <Img src={t.logo} alt={t.name} className="player__logo" fallback={<h1 className="player__title">{t.name}</h1>} /> : <h1 className="player__title">{t.name}</h1>}
           {epLabel && <p className="player__subtitle">{epLabel}</p>}
         </div>
+        <SleepChip series={!film} />
       </div>
 
-      {(recovering || ((loading || buffering) && !error)) && (
+      {!loadingScreen.visible && (recovering || ((loading || buffering) && !error)) && (
         <div className="player__center" aria-live="polite">
           <div className="spinner" />
           {!loading && !recovering && cacheBuffering < 100 && <span className="player__buffer-pct">{Math.round(cacheBuffering)}%</span>}
@@ -406,7 +547,33 @@ export function Player() {
 
       {activeSeg && !error && <SkipButton seg={activeSeg} next={!!next} onSkip={() => skipSegment(activeSeg)} raised={shown} />}
 
-      {next && !error && <UpNext session={session} next={next} segments={segments} onPlay={playNext} stall={nextStall.id === session.id ? nextStall.n : 0} />}
+      {/* One card per video (keyed by it). Shared across videos, the card that had just counted
+          down to the next episode kept its finished countdown for a moment after that episode
+          began, and started the one after it at once. */}
+      {next && !error && <UpNext key={session.id} session={session} next={next} segments={segments} onPlay={playNext} stall={nextStall.id === session.id ? nextStall.n : 0} sleepHolds={sleepHolds} />}
+
+      {creditsNote && !error && <CreditsNote text={creditsNote} />}
+
+      {suggestionsOpen && !error && !finding && (
+        <SuggestionsCard items={suggestions.items} because={becauseLine(session.target.name)} onPlay={playSuggestion} onDismiss={() => setDismissed(session.id)} />
+      )}
+
+      {sleepFired && (
+        <SleepNotice
+          fired={sleepFired}
+          series={!film}
+          hasNext={!!next && !!session.meta}
+          onResume={() => {
+            useSleep.getState().clearFired();
+            mpv.set('pause', false);
+          }}
+          onNext={() => {
+            useSleep.getState().clearFired();
+            void playNext(false);
+          }}
+          onStop={exit}
+        />
+      )}
 
       {finding && !recovering && <FindingCard target={finding} />}
 
@@ -462,6 +629,7 @@ export function Player() {
                 {menu === 'more' && (
                   <MoreMenu
                     stats={stats}
+                    series={!film}
                     open={(m) => setMenu(m)}
                     onStats={() => (setStats((v) => !v), setMenu(null))}
                     onHelp={() => (setHelp(true), setMenu(null))}
@@ -470,6 +638,7 @@ export function Player() {
                 )}
                 {menu === 'speed' && <SpeedMenu onBack={() => setMenu('more')} />}
                 {menu === 'video' && <VideoMenu onBack={() => setMenu('more')} />}
+                {menu === 'sleep' && <SleepMenu onBack={() => setMenu('more')} onChosen={() => setMenu(null)} videoId={session.target.videoId} series={!film} canCount={!!next && !!session.meta} />}
               </div>
               {pip && (
                 <button className="icon-btn is-active" aria-label="Leave picture in picture" data-tip="Leave picture in picture (P)" onClick={() => setPip(false)}>
@@ -504,17 +673,18 @@ function useActiveSegment(segments: Segment[]): Segment | null {
   return active;
 }
 
-function useAutoSkip(seg: Segment | null, skip: (s: Segment, auto?: boolean) => void) {
+/** `holdCredits`: the credits are to play out (see where this is called). */
+function useAutoSkip(seg: Segment | null, skip: (s: Segment, auto?: boolean) => void, holdCredits: boolean) {
   const done = useRef(new Set<Segment>());
   useEffect(() => {
     if (!seg || done.current.has(seg)) return;
     const p = settingsNow().playback;
     const mode = seg.kind === 'intro' ? p.skipIntro : seg.kind === 'recap' ? p.skipRecap : seg.kind === 'credits' ? p.skipCredits : 'button';
-    if (mode !== 'auto') return;
+    if (mode !== 'auto' || (seg.kind === 'credits' && holdCredits)) return;
     done.current.add(seg);
     toast.info(`Skipped the ${seg.kind}`);
     skip(seg, true);
-  }, [seg, skip]);
+  }, [seg, skip, holdCredits]);
 }
 
 function SkipButton({ seg, next, onSkip, raised }: { seg: Segment; next: boolean; onSkip: () => void; raised: boolean }) {
@@ -530,12 +700,13 @@ function SkipButton({ seg, next, onSkip, raised }: { seg: Segment; next: boolean
   );
 }
 
-function UpNext({ session, next, segments, onPlay, stall }: { session: Session; next: EpisodeRef; segments: Segment[]; onPlay: (auto: boolean) => Promise<void>; stall: number }) {
+function UpNext({ session, next, segments, onPlay, stall, sleepHolds }: { session: Session; next: EpisodeRef; segments: Segment[]; onPlay: (auto: boolean) => Promise<void>; stall: number; sleepHolds: boolean }) {
   const p = useSettings((s) => s.settings.playback);
   // While sources for the next episode are being found, the finding card stands in for this one.
   const finding = usePlayback((s) => !!s.finding);
-  const [phase, setPhase] = useState<'hidden' | 'shown' | 'dismissed'>('hidden');
-  const [left, setLeft] = useState(p.nextCountdownSec);
+  const total = countdownLength(p.nextCountdownSec);
+  const [phase, setPhase] = useState<CardPhase>('hidden');
+  const [left, setLeft] = useState(total);
   // Starting the next episode came to nothing (the source list opened, or it failed): from then
   // on the card only offers it, or it would count down into the same result again and again.
   const [manual, setManual] = useState(false);
@@ -544,7 +715,11 @@ function UpNext({ session, next, segments, onPlay, stall }: { session: Session; 
   const sessionId = session.id;
   const meta = session.meta;
   const metaId = session.target.metaId;
-  const auto = p.autoPlayNext && !manual;
+  // The rules are in upnext.ts. `movesOn`: the next episode will start by itself, at the end of
+  // the countdown or of the file. `counting`: by the countdown, which "wait for the episode to
+  // end" and a sleep timer that stops after this episode both switch off.
+  const movesOn = p.autoPlayNext && !manual;
+  const counting = countsDown(p, { manual, sleepHolds });
 
   useEffect(() => {
     setPhase('hidden');
@@ -567,52 +742,42 @@ function UpNext({ session, next, segments, onPlay, stall }: { session: Session; 
       // only kept for a few minutes, so asking earlier in a long episode would be wasted.
       if (!prefetched.current && meta && s.timePos >= at - 60) {
         prefetched.current = true;
-        void (async () => {
-          const target = await episodeTarget(meta, metaId, next);
-          await fetchStreams('series', target.videoId, () => undefined);
-        })().catch(() => undefined);
+        void prepareSources(meta, metaId, next).catch(() => undefined);
       }
-      if (s.timePos >= at && phase === 'hidden') {
-        setPhase('shown');
-        setLeft(p.nextCountdownSec);
-      }
-      // Seeking back out of the ending takes the card away; next time it starts over.
-      if (s.timePos < at - 5 && phase !== 'hidden') {
-        setPhase('hidden');
+      const to = cardPhase(phase, { pos: s.timePos, dur: s.duration, loading: s.loading, eof: s.eof, at }, movesOn);
+      if (to === phase) return;
+      setPhase(to);
+      if (to === 'shown' && phase === 'hidden') setLeft(total);
+      if (to === 'hidden') {
         setManual(false);
         started.current = false;
       }
-      // At the very end nothing else moves on: if the card only offers, it has to be there.
-      if (s.eof && phase === 'dismissed' && !auto) setPhase('shown');
     }, 400);
     return () => window.clearInterval(id);
-  }, [segments, p.nextLeadSec, p.nextCountdownSec, auto, phase, meta, metaId, next]);
+  }, [segments, p.nextLeadSec, total, movesOn, phase, meta, metaId, next]);
 
-  // Countdown. Reaching the end of the file starts the next episode too (see the player).
+  // Countdown. Reaching the end of the file starts the next episode too (see the player), and
+  // is the only thing that does when the episode is to run to its end first.
   useEffect(() => {
-    if (phase !== 'shown' || !auto || finding) return;
-    const id = window.setInterval(() => {
-      const s = getPlayerState();
-      // A paused video holds the countdown, except at the end, where mpv pauses by itself.
-      if (s.pause && !s.eof) return;
-      setLeft((l) => l - 1);
-    }, 1000);
+    if (phase !== 'shown' || !counting || finding) return;
+    const id = window.setInterval(() => setLeft((l) => countdownTick(l, getPlayerState())), 1000);
     return () => window.clearInterval(id);
-  }, [phase, auto, finding]);
+  }, [phase, counting, finding]);
 
   useEffect(() => {
-    if (phase !== 'shown' || !auto || finding || left > 0 || started.current) return;
+    if (phase !== 'shown' || !counting || finding || left > 0 || started.current) return;
     started.current = true;
     void onPlay(true);
-  }, [left, phase, auto, finding, onPlay]);
+  }, [left, phase, counting, finding, onPlay]);
 
-  if (phase !== 'shown' || finding) return null;
-  const total = p.nextCountdownSec;
+  // A sleep timer that stops after this episode: the card stays away, and the timer's own
+  // notice offers the next episode once it has stopped playback.
+  if (phase !== 'shown' || finding || sleepHolds) return null;
   return (
     <div className="upnext" role="dialog" aria-label="Next episode">
       <div className="upnext__thumb">
         <Img src={next.thumbnail ?? session.target.background} alt="" className="upnext__img" />
-        {auto && (
+        {counting && (
           <svg className="upnext__ring" viewBox="0 0 36 36" aria-hidden>
             <circle cx="18" cy="18" r="16" className="upnext__ring-bg" />
             <circle cx="18" cy="18" r="16" className="upnext__ring-fg" style={{ strokeDashoffset: `${100 - (Math.max(0, left) / total) * 100}` }} />
@@ -620,7 +785,7 @@ function UpNext({ session, next, segments, onPlay, stall }: { session: Session; 
         )}
       </div>
       <div className="upnext__text">
-        <span className="upnext__eyebrow">{auto ? `Next episode in ${Math.max(0, left)}` : 'Next episode'}</span>
+        <span className="upnext__eyebrow">{cardEyebrow(p, { manual, left })}</span>
         <span className="upnext__title">
           S{next.season} E{next.episode}
           {next.title ? ` · ${next.title}` : ''}
@@ -630,7 +795,7 @@ function UpNext({ session, next, segments, onPlay, stall }: { session: Session; 
             Play now
           </Button>
           <Button variant="ghost" size="sm" onClick={() => setPhase('dismissed')}>
-            Keep watching
+            {movesOn && p.nextWaitForEnd ? 'Hide' : 'Keep watching'}
           </Button>
         </div>
       </div>
@@ -639,17 +804,20 @@ function UpNext({ session, next, segments, onPlay, stall }: { session: Session; 
 }
 
 /**
- * "Finding the best source…" for a video that is about to replace the one playing (the next
- * episode, one picked from the list). A card, so the current video stays in view until then.
+ * What is happening with a video that is about to replace the one playing (the next episode,
+ * one picked from the list, a suggestion). A card, so the current video stays in view until then.
  */
 function FindingCard({ target }: { target: PlayTarget }) {
+  const asking = usePlayback((s) => s.asking);
+  // The same true line as the loading screen: who has answered so far.
+  const line = target.videoId.startsWith('pending:') ? 'Getting it ready' : asking && asking.videoId === target.videoId && asking.total > 0 ? askingLine(asking) : 'Finding sources';
   return (
     <div className="upnext" role="status" aria-live="polite">
       <div className="upnext__thumb">
         <Img src={target.still ?? target.background} alt="" className="upnext__img" />
       </div>
       <div className="upnext__text">
-        <span className="upnext__eyebrow">Finding the best source…</span>
+        <span className="upnext__eyebrow">{line}</span>
         <span className="upnext__title">
           {target.season !== undefined ? `S${target.season} E${target.episode}${target.episodeTitle ? ` · ${target.episodeTitle}` : ''}` : target.name}
         </span>
@@ -708,6 +876,8 @@ function EpisodesPanel({ session, onClose }: { session: Session; onClose: () => 
   const [season, setSeason] = useState(session.target.season ?? seasons[0]);
   const progress = useHistory((s) => s.progress);
   const watched = useHistory((s) => s.watched);
+  // "Hide episode spoilers" (Settings → Metadata) applies here as on the title page.
+  const spoil = useSpoilers();
   const group = groups.find((g) => g.season === season);
   const list = group ? [...group.episodes, ...group.extras] : [];
   const firstExtra = group?.extras[0];
@@ -737,9 +907,12 @@ function EpisodesPanel({ session, onClose }: { session: Session; onClose: () => 
         {list.map((e) => {
           const key = watchKey(session.target.metaId, e.season, e.episode);
           const current = e.season === session.target.season && e.episode === session.target.episode;
-          const upcoming = e.released ? Date.parse(e.released) > now : false;
+          // A calendar day in local time, as on the title page (see airTime).
+          const airs = airTime(e.released);
+          const upcoming = Number.isFinite(airs) && airs > now;
           const p = progress[key];
-          const overview = e.overview;
+          const view = spoil.view(e, { watched: !!watched[key], started: !!p, playing: current });
+          const overview = view.overview;
           return (
             // Keyed by the guide, not the addon's video id: a video listed twice must not leave rows behind.
             <li key={e.key ?? `${e.season}:${e.episode}:${e.id}`} className={e === firstExtra ? 'ep-list__extras' : undefined}>
@@ -752,7 +925,7 @@ function EpisodesPanel({ session, onClose }: { session: Session; onClose: () => 
                 }}
               >
                 <span className="ep-item__thumb">
-                  <Img src={e.thumbnail} alt="" className="ep-item__img" fallback={<span className="episode__noimg">E{e.episode}</span>} />
+                  <Img src={e.thumbnail} alt="" className={`ep-item__img ${view.blurStill ? SPOILER_CLASS : ''}`} fallback={<span className="episode__noimg">E{e.episode}</span>} />
                   {p && (
                     <span className="episode__progress">
                       <ProgressLine value={p.positionS / p.durationS} />
@@ -761,9 +934,9 @@ function EpisodesPanel({ session, onClose }: { session: Session; onClose: () => 
                 </span>
                 <span className="ep-item__text">
                   <span className="ep-item__title">
-                    {e.episode}. {e.title ?? `Episode ${e.episode}`}
+                    {e.episode}. {view.title}
                   </span>
-                  <span className="ep-item__sub">{current ? 'Playing now' : upcoming ? `Airs ${new Date(Date.parse(e.released!)).toLocaleDateString()}` : watched[key] ? 'Watched' : p ? `${formatTime(p.durationS - p.positionS)} left` : ''}</span>
+                  <span className="ep-item__sub">{current ? 'Playing now' : upcoming ? `Airs ${new Date(airs).toLocaleDateString()}` : watched[key] ? 'Watched' : p ? `${formatTime(p.durationS - p.positionS)} left` : ''}</span>
                   {overview && <span className="ep-item__overview">{overview}</span>}
                 </span>
               </button>
@@ -799,9 +972,10 @@ function ErrorPanel({ session, error, onExit }: { session: Session; error: strin
 const ASPECT_NAMES: Record<string, string> = { fit: 'Fit', fill: 'Fill', zoom: 'Zoom' };
 
 /** The less-used controls, by name. Speed and Picture open their own menus in this one's place. */
-function MoreMenu({ stats, open, onStats, onHelp, onPip }: { stats: boolean; open: (m: 'speed' | 'video') => void; onStats: () => void; onHelp: () => void; onPip: () => void }) {
+function MoreMenu({ stats, series, open, onStats, onHelp, onPip }: { stats: boolean; series: boolean; open: (m: 'speed' | 'video' | 'sleep') => void; onStats: () => void; onHelp: () => void; onPip: () => void }) {
   const speed = usePlayer((s) => s.speed);
   const aspect = usePlayer((s) => s.aspect);
+  const sleep = useSleepLabel(series);
   const row = (icon: React.ReactNode, label: string, detail: string, onClick: () => void, more = false) => (
     <button className="menu__item menu__item--nav" role="menuitem" onClick={onClick}>
       <span className="menu__check menu__check--icon">{icon}</span>
@@ -816,6 +990,7 @@ function MoreMenu({ stats, open, onStats, onHelp, onPip }: { stats: boolean; ope
     <div className="menu menu--more" role="menu" onPointerDown={(e) => e.stopPropagation()}>
       {row(<Gauge size={17} />, 'Speed', speed === 1 ? 'Normal' : `${speed}×`, () => open('speed'), true)}
       {row(<MonitorPlay size={17} />, 'Picture', ASPECT_NAMES[aspect] ?? aspect, () => open('video'), true)}
+      {row(<Moon size={17} />, 'Sleep timer', sleep ? 'On' : 'Off', () => open('sleep'), true)}
       <div className="menu__divider" />
       {row(<PictureInPicture2 size={17} />, 'Picture in picture', 'P', onPip)}
       {row(<Info size={17} />, 'Playback info', stats ? 'On' : 'I', onStats)}

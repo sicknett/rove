@@ -18,6 +18,7 @@ import { TRAKT_CLIENT_ID, traktRefNeedsAccount } from '../tracking/adapters/trak
 import { canonicalNow } from '../tracking/idmap';
 import { useTracker } from '../tracking/sync';
 import { asMediaType, useCardArt } from './hooks';
+import { useSettings } from '../state/settings';
 
 export { sourceKey };
 
@@ -80,6 +81,21 @@ export function sourceBlocker(s: CollectionSource): SourceBlocker | null {
   }
   if (provider !== 'addon') return 'provider';
   return s.addonId && s.type && s.catalogId && catalogAddon(s.addonId) ? null : 'addon';
+}
+
+/**
+ * Changes whenever anything `sourceBlocker` looks at does: a key, the tracker account, the media
+ * servers, the addons. Those load after the first render, each in its own time, so whatever
+ * decides from `sourceBlocker` inside a memo has to count this among what it depends on.
+ * Without it the answer worked out before the keys arrived is the answer that stays.
+ */
+export function useSourceAccess(): object {
+  const tmdb = useKeys((s) => s.tmdbApiKey);
+  const mdblist = useKeys((s) => s.mdblistApiKey);
+  const account = useTracker((s) => s.account);
+  const servers = useServers((s) => s.servers);
+  const addons = useAddons((s) => s.addons);
+  return useMemo(() => ({}), [tmdb, mdblist, account, servers, addons]);
 }
 
 /** A blocker in words: a title, a sentence, and the Settings section that puts it right (if one does). */
@@ -181,6 +197,7 @@ export function useSourceItems(source: CollectionSource | undefined, enabled = t
   const tmdbKey = useKeys((s) => s.tmdbApiKey ?? BUILT_IN_TMDB_KEY);
   const savedMdblistKey = useKeys((s) => s.mdblistApiKey);
   const tracker = useTracker((s) => s.account);
+  const language = useSettings((s) => s.settings.metadata.language);
   const provider = source ? providerOf(source) : 'none';
   const isTmdb = provider === 'tmdb';
   // Whether the source can be fetched right now, and as whom. It is part of the query's key, so
@@ -188,13 +205,13 @@ export function useSourceItems(source: CollectionSource | undefined, enabled = t
   // a new key, and one account's watchlist is never shown for another.
   const state = useMemo(() => {
     if (!source) return 'none';
-    if (isTmdb) return tmdbKeyId(tmdbKey);
+    if (isTmdb) return `${tmdbKeyId(tmdbKey)}.${language}`;
     if (sourceBlocker(source)) return 'off';
     if (provider === 'mdblist') return `on:${tmdbKeyId(mdblistKey())}`;
     if (provider === 'trakt' && traktRefNeedsAccount(traktRef(source))) return `on:${traktAccount()?.username ?? 'me'}`;
     return 'on';
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [source, isTmdb, provider, tmdbKey, savedMdblistKey, tracker, addons, servers]);
+  }, [source, isTmdb, provider, tmdbKey, savedMdblistKey, tracker, addons, servers, language]);
 
   // Trakt and MDBList titles whose poster TMDB could not give: the metadata addons are asked,
   // what they send is remembered with the other cards, and it is put on the titles here.

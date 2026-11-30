@@ -31,18 +31,25 @@ export const useAddonRefresh = create<{ failed: string[]; at: number | null; rep
 /** ", 2 switched off", ", all switched off", or for the only one there is, ", switched off". */
 const switchedOff = (off: number, of: number) => (!off ? '' : off < of ? `, ${off} switched off` : of === 1 ? ', switched off' : ', all switched off');
 
-/** Re-renders now and then, so "12 min ago" does not stand still. */
-function useNow(everyMs: number): number {
+/**
+ * Re-renders now and then, so "12 min ago" does not stand still. Only while `running`: Settings
+ * stays mounted behind other screens, and a page nobody is looking at needs no clock. It is set
+ * right again the moment it is looked at.
+ */
+function useNow(everyMs: number, running: boolean): number {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
+    if (!running) return;
+    setNow(Date.now());
     const id = window.setInterval(() => setNow(Date.now()), everyMs);
     return () => window.clearInterval(id);
-  }, [everyMs]);
+  }, [everyMs, running]);
   return now;
 }
 
-export function useSectionStatuses(): Partial<Record<SectionId, SectionStatus>> {
-  const now = useNow(30000);
+/** `active`: Settings is the screen on show. */
+export function useSectionStatuses(active = true): Partial<Record<SectionId, SectionStatus>> {
+  const now = useNow(30000, active);
   const tracker = useTracker();
   const ai = useKeys((s) => s.ai);
   const ownTmdbKey = useKeys((s) => !!s.tmdbApiKey);

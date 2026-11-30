@@ -6,8 +6,9 @@ import { canBrowse, catalogAddon, fetchCatalog, fetchMeta } from '../addons/clie
 import { parseId } from '../addons/ids';
 import type { Meta, MetaPreview } from '../addons/types';
 import { useAddons } from '../addons/store';
-import { bestBackdrop, bestLogo, certification, details, resolveTmdb, trailerKey, type TmdbDetails } from '../meta/tmdb';
+import { bestBackdrop, bestLogo, certification, details, resolveTmdb, tmdbDetailsLanguage, trailerKey, type TmdbDetails } from '../meta/tmdb';
 import { BUILT_IN_TMDB_KEY, tmdbKeyId, useKeys } from '../state/keys';
+import { useSettings } from '../state/settings';
 import { useHistory, type MediaType } from '../state/history';
 import { deriveContinue, type ContinueItem, type EpisodeRef } from '../library/continue';
 import { buildGuide, type EpisodeGuide } from '../library/episodes';
@@ -47,9 +48,12 @@ export interface Enriched {
 /** TMDB extras for a title: logo art, cast, recommendations, certification, trailer. */
 export function useTmdb(type: string, id: string | undefined) {
   const key = useKeys((s) => s.tmdbApiKey ?? BUILT_IN_TMDB_KEY);
+  // The language of the words and of the trailer: an answer in one is not shown for another.
+  // (Read through the settings store, so a change of either draws this again.)
+  const language = useSettings(() => tmdbDetailsLanguage());
   return useQuery({
     // The key's fingerprint: what one key was refused is asked again once the key changes.
-    queryKey: ['tmdb', type, id ? parseId(id).base : undefined, tmdbKeyId(key)],
+    queryKey: ['tmdb', type, id ? parseId(id).base : undefined, tmdbKeyId(key), language],
     queryFn: async (): Promise<Enriched> => {
       const ref = await resolveTmdb(parseId(id!).base, type);
       if (!ref) return {};

@@ -10,6 +10,7 @@ import { useCollections, type ListRow } from '../state/collections';
 import type { MenuItem } from '../ui/controls';
 import { toast } from '../ui/toast';
 import { ImportListsDialog } from './ImportLists';
+import { useServerTitles } from '../servers/library';
 
 /** Takes a list's row off Home, with an undo that puts it back in its place. */
 export function removeListRow(id: string, title: string) {
@@ -52,7 +53,7 @@ export function ListHomeRow({ list, title, menu }: { list: ListRow; title: strin
   const [ref, near] = useNearViewport<HTMLDivElement>();
   const blocker = sourceBlocker(list.source);
   const q = useSourceItems(list.source, near);
-  const items = flatItems(q.data?.pages);
+  const items = useServerTitles(flatItems(q.data?.pages));
   // An empty list draws nothing, like an empty catalog. One that cannot be read says why: the
   // user put it here, and a row that silently went missing would look like a fault.
   if (!blocker && q.isSuccess && items.length === 0) return <div ref={ref} />;

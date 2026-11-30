@@ -23,6 +23,35 @@ export function openContextMenu(e: React.MouseEvent, items: (MenuItem | 'divider
   useContextMenu.getState().show(e.clientX, e.clientY, items);
 }
 
+/** The window's edge is kept this far from a menu. */
+const EDGE = 8;
+
+/**
+ * Where a menu of `width` by `height` opened at (`x`, `y`) is drawn in a window of `viewWidth` by
+ * `viewHeight`: at the pointer, moved back in from the right and bottom edges when it would cross
+ * them, and never past the left or top edge (a menu wider or taller than the window starts there).
+ */
+export function placeMenu(x: number, y: number, width: number, height: number, viewWidth: number, viewHeight: number): { left: number; top: number } {
+  return {
+    left: Math.max(EDGE, Math.min(x, viewWidth - width - EDGE)),
+    top: Math.max(EDGE, Math.min(y, viewHeight - height - EDGE)),
+  };
+}
+
+/**
+ * The item the keyboard moves to from item `from` of `count` (those that can be chosen; -1 when
+ * none of them has the keyboard yet): the next or the one before, going round at the ends, or the
+ * first or last. Null for a key that moves nothing, or with nothing to move to.
+ */
+export function menuStep(key: string, from: number, count: number): number | null {
+  if (count <= 0) return null;
+  if (key === 'ArrowDown') return from < 0 ? 0 : (from + 1) % count;
+  if (key === 'ArrowUp') return from < 0 ? count - 1 : (from - 1 + count) % count;
+  if (key === 'Home') return 0;
+  if (key === 'End') return count - 1;
+  return null;
+}
+
 export function ContextMenuHost() {
   const open = useContextMenu((s) => s.open);
   const close = useContextMenu((s) => s.close);
@@ -31,13 +60,27 @@ export function ContextMenuHost() {
 
   useLayoutEffect(() => {
     if (!open || !ref.current) return setPos(null);
-    const r = ref.current.getBoundingClientRect();
-    setPos({ left: Math.min(open.x, window.innerWidth - r.width - 8), top: Math.min(open.y, window.innerHeight - r.height - 8) });
+    // Its laid-out size, not its box on screen: it is drawn a little smaller while it pops in.
+    setPos(placeMenu(open.x, open.y, ref.current.offsetWidth, ref.current.offsetHeight, window.innerWidth, window.innerHeight));
   }, [open]);
+
+  // The menu takes the keyboard once it is placed (it cannot while it is still hidden): the first
+  // item that can be chosen (the first may be switched off: "Move up" on the top row), else the
+  // menu itself, so the arrow keys always reach it.
+  const taken = useRef(false);
+  useEffect(() => {
+    if (!open || !pos || taken.current) return;
+    taken.current = true;
+    (ref.current?.querySelector<HTMLElement>('[role="menuitem"]:not(:disabled)') ?? ref.current)?.focus();
+  }, [open, pos]);
 
   useEffect(() => {
     if (!open) return;
-    ref.current?.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
+    taken.current = false;
+    const menu = ref.current;
+    // What had the keyboard before the menu took it gets it back when the menu goes, unless the
+    // user has put it somewhere else meanwhile (a click outside, a choice that opened a dialog).
+    const before = document.activeElement instanceof HTMLElement && document.activeElement !== document.body ? document.activeElement : null;
     const onDown = (e: PointerEvent) => {
       if (!ref.current?.contains(e.target as Node)) close();
     };
@@ -56,6 +99,8 @@ export function ContextMenuHost() {
       window.removeEventListener('keydown', onKey, true);
       window.removeEventListener('blur', close);
       window.removeEventListener('wheel', close);
+      const now = document.activeElement;
+      if (before?.isConnected && (!now || now === document.body || !!menu?.contains(now))) before.focus({ preventScroll: true });
     };
   }, [open, close]);
 
@@ -65,17 +110,19 @@ export function ContextMenuHost() {
       ref={ref}
       className="popover popover--menu popover--context"
       role="menu"
-      style={{ left: pos?.left ?? open.x, top: pos?.top ?? open.y, visibility: pos ? 'visible' : 'hidden' }}
+      tabIndex={-1}
+      style={{ left: pos?.left ?? open.x, top: pos?.top ?? open.y, visibility: pos ? 'visible' : 'hidden', outline: 'none' }}
       onKeyDown={(e) => {
-        const items = [...(ref.current?.querySelectorAll<HTMLElement>('[role="menuitem"]:not(:disabled)') ?? [])];
-        const i = items.indexOf(document.activeElement as HTMLElement);
-        if (e.key === 'ArrowDown') {
+        // Tab leaves a menu: it closes, and the keyboard goes back to where it was.
+        if (e.key === 'Tab') {
           e.preventDefault();
-          items[(i + 1) % items.length]?.focus();
-        } else if (e.key === 'ArrowUp') {
-          e.preventDefault();
-          items[(i - 1 + items.length) % items.length]?.focus();
+          return close();
         }
+        const items = [...(ref.current?.querySelectorAll<HTMLElement>('[role="menuitem"]:not(:disabled)') ?? [])];
+        const to = menuStep(e.key, items.indexOf(document.activeElement as HTMLElement), items.length);
+        if (to === null) return;
+        e.preventDefault();
+        items[to]?.focus();
       }}
     >
       {open.items.map((it, i) =>

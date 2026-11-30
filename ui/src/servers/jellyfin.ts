@@ -4,7 +4,8 @@
 
 import type { Meta, Stream, Video } from '../addons/types';
 import { cached, resolutionLabel, roveDeviceId, ServerError, serverFetch, sizeLabel } from './http';
-import { serverItemId, type MediaServer, type PlaybackReport, type ServerAdapter, type ServerItemPreview, type ServerKind, type ServerLibrary, type ServerList } from './types';
+import { scanLibrary, titleIndex } from './scan';
+import { serverItemId, type LibraryEntry, type MediaServer, type NewServer, type PlaybackReport, type ServerAdapter, type ServerItemPreview, type ServerKind, type ServerLibrary, type ServerList } from './types';
 
 const VERSION = '0.1';
 const TICKS = 10_000_000;
@@ -19,6 +20,21 @@ async function headers(s: Base): Promise<Record<string, string>> {
   const auth = `MediaBrowser Client="ROVE", Device="Windows", DeviceId="${device}", Version="${VERSION}"${s.token ? `, Token="${s.token}"` : ''}`;
   if (isEmby(s)) return { 'X-Emby-Authorization': auth, ...(s.token ? { 'X-Emby-Token': s.token } : {}) };
   return { Authorization: auth };
+}
+
+/**
+ * What an Emby server is told about ROVE when an Emby Connect key is exchanged for a token: the
+ * one header older servers read, and the separate ones servers from 4.4 read.
+ */
+export async function embyClientHeaders(token: string): Promise<Record<string, string>> {
+  const device = await roveDeviceId();
+  return {
+    ...(await headers({ kind: 'emby', url: '', token })),
+    'X-Emby-Client': 'ROVE',
+    'X-Emby-Device-Name': 'Windows',
+    'X-Emby-Device-Id': device,
+    'X-Emby-Client-Version': VERSION,
+  };
 }
 
 async function call<T>(s: Base, method: 'GET' | 'POST' | 'DELETE', path: string, json?: unknown, timeoutMs?: number): Promise<T> {
@@ -43,13 +59,22 @@ export interface PublicInfo {
   name: string;
   kind: ServerKind;
   version?: string;
+  /** The server's own id: the same at every address it answers at. */
+  id?: string;
   quickConnect: boolean;
+}
+
+interface PublicSystemInfo {
+  ServerName?: string;
+  ProductName?: string;
+  Version?: string;
+  Id?: string;
 }
 
 /** Checks the address and finds out what is running there. */
 export async function probeServer(url: string, kind: ServerKind): Promise<PublicInfo> {
-  const tryInfo = (base: Base) => call<{ ServerName?: string; ProductName?: string; Version?: string }>(base, 'GET', '/System/Info/Public', undefined, 8000);
-  let info: { ServerName?: string; ProductName?: string; Version?: string } | null = null;
+  const tryInfo = (base: Base) => call<PublicSystemInfo>(base, 'GET', '/System/Info/Public', undefined, 8000);
+  let info: PublicSystemInfo | null = null;
   let actual: ServerKind = kind;
   try {
     info = await tryInfo({ kind, url });
@@ -64,7 +89,7 @@ export async function probeServer(url: string, kind: ServerKind): Promise<Public
   if (kind !== 'silo' && kind !== 'emby' && /emby/i.test(info.ProductName ?? '')) actual = 'emby';
   let quickConnect = false;
   if (actual !== 'emby') quickConnect = await call<boolean>({ kind: actual, url }, 'GET', '/QuickConnect/Enabled', undefined, 8000).then((v) => v === true || String(v) === 'true').catch(() => false);
-  return { name: info.ServerName || 'Media server', kind: actual, version: info.Version, quickConnect };
+  return { name: info.ServerName || 'Media server', kind: actual, version: info.Version, id: info.Id, quickConnect };
 }
 
 interface AuthResult {
@@ -72,7 +97,7 @@ interface AuthResult {
   User: { Id: string; Name: string };
 }
 
-export async function signInWithPassword(url: string, kind: ServerKind, username: string, password: string, name: string): Promise<Omit<MediaServer, 'id' | 'addedAt' | 'enabled'>> {
+export async function signInWithPassword(url: string, kind: ServerKind, username: string, password: string, name: string): Promise<NewServer> {
   const r = await call<AuthResult>({ kind, url, name }, 'POST', '/Users/AuthenticateByName', { Username: username, Pw: password });
   if (!r?.AccessToken) throw new ServerError(`${name} did not accept that username and password.`);
   return { kind, url, name, token: r.AccessToken, userId: r.User.Id, userName: r.User.Name };
@@ -80,7 +105,7 @@ export async function signInWithPassword(url: string, kind: ServerKind, username
 
 export interface QuickConnectCode {
   code: string;
-  done: Promise<Omit<MediaServer, 'id' | 'addedAt' | 'enabled'> | null>;
+  done: Promise<NewServer | null>;
   cancel: () => void;
 }
 
@@ -204,27 +229,52 @@ const previews = (s: MediaServer, items: Item[] | undefined) => {
   return out;
 };
 
-interface ImdbIndex {
-  /** `movie:tt…` / `series:tt…` → server item id */
-  byImdb: Map<string, string>;
-  /** server item id → IMDb id */
-  byItem: Map<string, string>;
+const providerId = (ids: Record<string, string> | undefined, name: string) => {
+  if (!ids) return undefined;
+  const key = Object.keys(ids).find((k) => k.toLowerCase() === name);
+  return key ? ids[key] : undefined;
+};
+
+const number = (v: string | undefined) => (v && /^\d+$/.test(v) ? Number(v) : undefined);
+
+/** How many titles one request of a full read asks for. */
+const SCAN_PAGE = 1000;
+
+/** Every movie and show the user can see, with the ids other services know them by. */
+async function scan(s: MediaServer): Promise<LibraryEntry[]> {
+  const out: LibraryEntry[] = [];
+  for (let start = 0; ; start += SCAN_PAGE) {
+    const r = await call<{ Items: Item[] }>(
+      s,
+      'GET',
+      userPath(s, '/Items', '/Items', { Recursive: true, IncludeItemTypes: 'Movie,Series', Fields: 'ProviderIds', EnableUserData: false, ImageTypeLimit: 1, EnableImageTypes: 'Primary,Backdrop,Logo', SortBy: 'SortName', SortOrder: 'Ascending', StartIndex: start, Limit: SCAN_PAGE }),
+      undefined,
+      60000,
+    );
+    const items = r?.Items ?? [];
+    for (const it of items) {
+      if (it.Type !== 'Movie' && it.Type !== 'Series') continue;
+      const imdb = providerId(it.ProviderIds, 'imdb');
+      out.push({
+        item: it.Id,
+        type: it.Type === 'Movie' ? 'movie' : 'series',
+        imdb: imdb && /^tt\d+$/.test(imdb) ? imdb : undefined,
+        tmdb: number(providerId(it.ProviderIds, 'tmdb')),
+        tvdb: number(providerId(it.ProviderIds, 'tvdb')),
+        poster: it.ImageTags?.Primary,
+        backdrop: it.BackdropImageTags?.[0],
+        logo: it.ImageTags?.Logo,
+      });
+    }
+    // A short page is the last one. A server that ignores paging sends everything at once.
+    if (items.length < SCAN_PAGE) break;
+  }
+  return out;
 }
 
-/** Every movie and show on the server by IMDb id (and back). Rebuilt every 10 minutes. */
-const indexCache = cached<ImdbIndex>(10 * 60 * 1000);
-function imdbIndex(s: MediaServer) {
-  return indexCache(s.id, async () => {
-    const r = await call<{ Items: Item[] }>(s, 'GET', userPath(s, '/Items', '/Items', { Recursive: true, IncludeItemTypes: 'Movie,Series', Fields: 'ProviderIds', EnableImages: false, EnableUserData: false }), undefined, 60000);
-    const index: ImdbIndex = { byImdb: new Map(), byItem: new Map() };
-    for (const it of r?.Items ?? []) {
-      const imdb = it.ProviderIds?.Imdb ?? it.ProviderIds?.IMDB;
-      if (!imdb || !/^tt\d+$/.test(imdb)) continue;
-      index.byImdb.set(`${it.Type === 'Movie' ? 'movie' : 'series'}:${imdb}`, it.Id);
-      index.byItem.set(it.Id, imdb);
-    }
-    return index;
-  });
+/** Every movie and show on the server by IMDb id (and back), from a read at most ten minutes old. */
+async function imdbIndex(s: MediaServer) {
+  return titleIndex(await scanLibrary(s, scan));
 }
 
 /** Shows that stood in for an episode get their IMDb id, so they open the same title page. */
@@ -275,7 +325,12 @@ export const jellyfinAdapter: ServerAdapter = {
     const r = await call<{ Items: Item[] }>(s, 'GET', userPath(s, '/UserViews', '/Views'));
     return (r?.Items ?? [])
       .filter((v) => !v.CollectionType || ['movies', 'tvshows', 'mixed', 'homevideos'].includes(v.CollectionType))
-      .map<ServerLibrary>((v) => ({ id: v.Id, name: v.Name, type: v.CollectionType === 'movies' ? 'movie' : v.CollectionType === 'tvshows' ? 'series' : 'mixed' }));
+      .map<ServerLibrary>((v) => ({
+        id: v.Id,
+        name: v.Name,
+        type: v.CollectionType === 'movies' ? 'movie' : v.CollectionType === 'tvshows' ? 'series' : 'mixed',
+        ...(v.ImageTags?.Primary ? { image: image(s, v.Id, 'Primary', v.ImageTags.Primary, 'maxWidth=640') } : {}),
+      }));
   },
 
   async items(s, libraryId, offset, limit) {
@@ -393,6 +448,23 @@ export const jellyfinAdapter: ServerAdapter = {
 
   async setWatched(s, itemId, watched) {
     await call(s, watched ? 'POST' : 'DELETE', userPath(s, `/UserPlayedItems/${itemId}`, `/PlayedItems/${itemId}`));
+  },
+
+  scan,
+
+  art(s, entry) {
+    return {
+      poster: entry.poster ? image(s, entry.item, 'Primary', entry.poster) : undefined,
+      background: entry.backdrop ? image(s, entry.item, 'Backdrop', entry.backdrop, 'maxWidth=1920') : undefined,
+      logo: entry.logo ? image(s, entry.item, 'Logo', entry.logo, 'maxWidth=800') : undefined,
+    };
+  },
+
+  async ping(s, url, timeoutMs) {
+    const info = await call<PublicSystemInfo>({ kind: s.kind, url, name: s.name }, 'GET', '/System/Info/Public', undefined, timeoutMs);
+    if (!info || typeof info !== 'object' || (!info.Id && !info.ServerName && !info.Version)) throw new ServerError(`${url} is not a Jellyfin or Emby server.`, undefined, 'not-server');
+    // Known by its id once it was added with one: another server at the address is not this one.
+    if (s.machineId && info.Id && s.machineId !== info.Id) throw new ServerError(`Another server answers at ${url}.`, undefined, 'not-server');
   },
 };
 

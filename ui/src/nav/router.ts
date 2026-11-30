@@ -14,6 +14,16 @@ export interface DiscoverFilters {
   kind?: 'tv';
   /** TMDB genre numbers, lowest first. A title has to have all of them. */
   genres?: number[];
+  /** TMDB genre numbers, lowest first. A title may have none of them. */
+  notGenres?: number[];
+  /**
+   * TMDB keyword numbers, lowest first: a title has to be tagged with one of them, or with every
+   * one of them when `keywordsAll` is set (which is only written beside two or more).
+   */
+  keywords?: number[];
+  keywordsAll?: true;
+  /** TMDB keyword numbers, lowest first. A title may be tagged with none of them. */
+  notKeywords?: number[];
   /** First and last year of release, either or both. */
   from?: number;
   to?: number;
@@ -45,7 +55,7 @@ export type Route =
    */
   | { name: 'discover'; mode?: 'catalogs'; type?: string; catalog?: string; genre?: string; filters?: DiscoverFilters }
   | { name: 'search'; q?: string }
-  | { name: 'library'; tab?: 'watchlist' | 'continue' | 'history' | 'collections' }
+  | { name: 'library'; tab?: 'watchlist' | 'favourites' | 'continue' | 'history' | 'dropped' | 'collections' }
   | { name: 'calendar' }
   | { name: 'title'; type: string; id: string; season?: number }
   | { name: 'catalog'; addonId: string; type: string; catalogId: string; title?: string; genre?: string }
@@ -54,6 +64,8 @@ export type Route =
   /** Every title of a list that is a row on Home (its "See all"). */
   | { name: 'list'; id: string }
   | { name: 'person'; id: number; label?: string }
+  /** Live TV (screens/live). */
+  | { name: 'live' }
   | { name: 'settings'; section?: string };
 
 export type RouteName = Route['name'];

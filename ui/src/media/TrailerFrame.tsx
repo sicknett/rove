@@ -2,14 +2,16 @@
 // preview. Whoever shows it gives the frame its class (size and place) and draws its own controls.
 
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { rememberTrailerSound, trailerStartsWithSound } from './trailerSound';
 
 const YT_ORIGIN = 'https://www.youtube-nocookie.com';
-const SOUND_KEY = 'rove.trailerSound';
 const VOLUME_KEY = 'rove.trailerVolume';
 /** YouTube draws its own buttons over the picture while a video starts; the trailer stays hidden until they are gone. */
 const REVEAL_AFTER_PLAYING_MS = 3200;
 /** A trailer that has not started by now is given up on. */
 const GIVE_UP_MS = 14000;
+/** A trailer that was playing and has shown no life for this long is told to play again; for twice as long, it is given up on. */
+const STALL_MS = 6000;
 /** Out of 100. Trailers are mastered loud, and this is background sound on a menu. */
 const DEFAULT_VOLUME = 12;
 
@@ -19,14 +21,6 @@ function trailerVolume(): number {
     return Number.isFinite(v) && v > 0 && v <= 100 ? v : DEFAULT_VOLUME;
   } catch {
     return DEFAULT_VOLUME;
-  }
-}
-
-function trailerSound(): boolean {
-  try {
-    return localStorage.getItem(SOUND_KEY) === '1';
-  } catch {
-    return false;
   }
 }
 
@@ -48,7 +42,7 @@ export function useSoloTrailer(): boolean {
 
 /** What a trailer's controls are drawn from (see `controls`). */
 export interface TrailerSound {
-  /** Sound is on. Off by default; the choice is remembered. */
+  /** Sound is on. How a trailer starts is a setting (trailerSound.ts); the button's choice holds for the trailers after it. */
   sound: boolean;
   /** 1..100, remembered. */
   volume: number;
@@ -83,7 +77,7 @@ interface Props {
 export function TrailerFrame({ id, name, paused, className, solo = false, onShown, onEnded, controls }: Props) {
   const frame = useRef<HTMLIFrameElement>(null);
   const [visible, setVisible] = useState(false);
-  const [sound, setSound] = useState(trailerSound);
+  const [sound, setSound] = useState(trailerStartsWithSound);
   const soundRef = useRef(sound);
   soundRef.current = sound;
   const [volume, setVolume] = useState(trailerVolume);
@@ -93,6 +87,8 @@ export function TrailerFrame({ id, name, paused, className, solo = false, onShow
   shown.current = onShown;
   const ended = useRef(onEnded);
   ended.current = onEnded;
+  const pausedRef = useRef(paused);
+  pausedRef.current = paused;
 
   useEffect(() => {
     if (!solo) return;
@@ -104,8 +100,32 @@ export function TrailerFrame({ id, name, paused, className, solo = false, onShow
 
   useEffect(() => {
     let reveal: number | undefined;
-    // No picture after a good while (blocked, removed, offline): whoever shows it carries on without.
-    const giveUp = window.setTimeout(() => reveal === undefined && ended.current(), GIVE_UP_MS);
+    let over = false;
+    const end = () => {
+      if (over) return;
+      over = true;
+      ended.current();
+    };
+    // When the player last showed life: the frame was made, it reported playing, or its time moved on.
+    let alive = Date.now();
+    let lastTime = -1;
+    let nudged = false;
+    // The banner waits for its trailer and has no other way on: a player that never starts, or
+    // starts and then stops by itself (stalled, paused by the system, failed), must not hold it
+    // for good. While the trailer is told to wait (`paused`) nothing is expected of it, nor
+    // while the window is minimized or hidden (the browser itself holds silent video then).
+    const watch = window.setInterval(() => {
+      if (pausedRef.current || document.hidden) return void (alive = Date.now());
+      const quiet = Date.now() - alive;
+      if (reveal === undefined) {
+        // No picture after a good while (blocked, removed, offline): whoever shows it carries on without.
+        if (quiet > GIVE_UP_MS) end();
+      } else if (quiet > STALL_MS * 2) end();
+      else if (quiet > STALL_MS && !nudged) {
+        nudged = true;
+        command('playVideo');
+      }
+    }, 1000);
     const onMessage = (e: MessageEvent) => {
       if (e.origin !== YT_ORIGIN || e.source !== frame.current?.contentWindow || typeof e.data !== 'string') return;
       let data: { event?: string; info?: unknown };
@@ -114,8 +134,21 @@ export function TrailerFrame({ id, name, paused, className, solo = false, onShow
       } catch {
         return;
       }
-      const state = data.event === 'onStateChange' ? data.info : data.event === 'infoDelivery' ? (data.info as { playerState?: number } | null)?.playerState : undefined;
-      if (state === 1 && reveal === undefined) {
+      // The video cannot be played here (removed, or its owner does not allow it in other pages).
+      if (data.event === 'onError') return end();
+      const info = data.event === 'infoDelivery' ? (data.info as { playerState?: number; currentTime?: number } | null) : null;
+      if (typeof info?.currentTime === 'number' && info.currentTime !== lastTime) {
+        lastTime = info.currentTime;
+        alive = Date.now();
+        nudged = false;
+      }
+      const state = data.event === 'onStateChange' ? data.info : info?.playerState;
+      if (state === 1) {
+        // It was told to wait before it was ready to listen (the screen was left, or scrolled
+        // away, while the frame loaded) and has started regardless: told again, now that it hears.
+        if (pausedRef.current) return void command('pauseVideo');
+        alive = Date.now();
+        if (reveal !== undefined) return;
         if (soundRef.current) {
           command('setVolume', [volumeRef.current]);
           command('unMute');
@@ -125,25 +158,21 @@ export function TrailerFrame({ id, name, paused, className, solo = false, onShow
           shown.current?.();
         }, REVEAL_AFTER_PLAYING_MS);
       } else if (state === 0) {
-        ended.current();
+        end();
       }
     };
     window.addEventListener('message', onMessage);
     return () => {
       window.removeEventListener('message', onMessage);
       window.clearTimeout(reveal);
-      window.clearTimeout(giveUp);
+      window.clearInterval(watch);
     };
   }, []);
 
   const toggleSound = () => {
     const next = !sound;
     setSound(next);
-    try {
-      localStorage.setItem(SOUND_KEY, next ? '1' : '0');
-    } catch {
-      /* remembered for this run only */
-    }
+    rememberTrailerSound(next);
     if (next) command('setVolume', [volume]);
     command(next ? 'unMute' : 'mute');
   };
@@ -159,11 +188,7 @@ export function TrailerFrame({ id, name, paused, className, solo = false, onShow
     // Moving the slider is asking for sound.
     if (!sound && v > 0) {
       setSound(true);
-      try {
-        localStorage.setItem(SOUND_KEY, '1');
-      } catch {
-        /* as above */
-      }
+      rememberTrailerSound(true);
       command('unMute');
     }
   };

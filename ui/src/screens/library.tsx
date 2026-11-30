@@ -1,27 +1,37 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { useQueries } from '@tanstack/react-query';
-import { CalendarDays, CheckCircle2, FolderPlus, History as HistoryIcon, Library as LibraryIcon, Pencil, Trash2, ArrowUp, ArrowDown, Upload } from 'lucide-react';
-import { fetchMeta } from '../addons/client';
+import { CalendarDays, CheckCircle2, CircleSlash, FolderPlus, Heart, History as HistoryIcon, Library as LibraryIcon, Pencil, Play, Trash2, ArrowUp, ArrowDown, Upload } from 'lucide-react';
 import { titleKey } from '../addons/ids';
 import type { MetaPreview } from '../addons/types';
-import { episodeGuide, useCardArt, useContinueWatching } from '../data/hooks';
+import { episodeGuide, useCardArt } from '../data/hooks';
 import { withCard } from '../library/cardArt';
 import { airTime, hasAirClock, type EpisodeRef } from '../library/continue';
+import { continueLine, openContinue, useContinueRow } from '../library/continueRow';
+import { droppedList, resumeShow } from '../library/favourites';
+import { useFollowed } from '../library/useFollowed';
 import { PosterGrid } from '../media/Grid';
 import { WideCard } from '../media/cards';
-import { navigate, useNav } from '../nav/router';
-import { playContinue, playEpisode } from '../player/launch';
-import { useHistory } from '../state/history';
+import { navigate, useNav, useScreen } from '../nav/router';
+import { playEpisode } from '../player/launch';
+import { useHistory, type LibraryItem } from '../state/history';
+import { useSettings } from '../state/settings';
+import { TRACKER_LISTS, favouritesTarget, watchlistTarget } from '../tracking/destinations';
+import { trackerName, useTracker } from '../tracking/sync';
+import { useKeys } from '../state/keys';
+import '../screens/home/upcoming.css';
 import { parseCollections, useCollections } from '../state/collections';
 import { ImportListsButton } from '../lists/ImportLists';
-import { Button, Empty, IconButton, Segmented } from '../ui/controls';
+import { Button, Empty, IconButton, Segmented, Spinner } from '../ui/controls';
+import { calendarView, DAY, inCalendarRange, type CalendarRange } from './calendarView';
 import { Img } from '../ui/Img';
 import { toast } from '../ui/toast';
 
-type Tab = 'watchlist' | 'continue' | 'history' | 'collections';
+type Tab = 'watchlist' | 'favourites' | 'continue' | 'history' | 'dropped' | 'collections';
 
 export function Library({ tab = 'watchlist' }: { tab?: Tab }) {
   const replace = useNav((s) => s.replace);
+  // Dropped is a list most people never have: it gets a tab once there is something in it (and
+  // keeps it while it is the tab that is open, so emptying it does not pull the page away).
+  const anyDropped = useHistory((s) => Object.keys(s.dropped).length > 0);
   return (
     <div className="screen-pad">
       <header className="page-head">
@@ -32,16 +42,20 @@ export function Library({ tab = 'watchlist' }: { tab?: Tab }) {
           onChange={(t) => replace({ name: 'library', tab: t })}
           options={[
             { value: 'watchlist', label: 'Watchlist' },
+            { value: 'favourites', label: 'Favourites' },
             { value: 'continue', label: 'Continue Watching' },
             { value: 'history', label: 'History' },
+            ...(anyDropped || tab === 'dropped' ? [{ value: 'dropped' as const, label: 'Dropped' }] : []),
             { value: 'collections', label: 'Collections' },
           ]}
         />
       </header>
       <div className="page-body">
         {tab === 'watchlist' && <Watchlist />}
+        {tab === 'favourites' && <Favourites />}
         {tab === 'continue' && <ContinueGrid />}
         {tab === 'history' && <HistoryGrid />}
+        {tab === 'dropped' && <DroppedList />}
         {tab === 'collections' && <CollectionsManager />}
       </div>
     </div>
@@ -116,8 +130,55 @@ function useVisibleRange<T extends HTMLElement>(count: number) {
   return [ref, range] as const;
 }
 
+/** Where a list is kept besides this PC, in a few words for under an empty list. */
+function useListPlaces(): { watchlist: string; favourites: string } {
+  const tracker = useTracker((s) => s.account?.provider ?? null);
+  const mdblistKey = useKeys((s) => s.mdblistApiKey);
+  const tracking = useSettings((s) => s.settings.tracking);
+  const ctx = { tracker, mdblistKey };
+  const w = watchlistTarget(tracking.watchlist, ctx);
+  const f = favouritesTarget(tracking.favourites, ctx);
+  return {
+    watchlist: w.kind === 'tracker' ? `It syncs with your watchlist on ${trackerName(w.id)}.` : w.kind === 'mdblist-key' ? 'It syncs with your watchlist on MDBList.' : 'It is kept on this PC.',
+    favourites: f.kind === 'tracker' ? `They sync with your favourites on ${trackerName(f.id)}.` : tracker && tracking.favourites === 'tracker' ? TRACKER_LISTS[tracker].favouritesNote : 'They are kept on this PC.',
+  };
+}
+
 function Watchlist() {
   const library = useHistory((s) => s.library);
+  const places = useListPlaces();
+  return (
+    <TitleList
+      items={library}
+      empty={
+        <Empty icon={<LibraryIcon size={40} />} title="Your Watchlist is empty">
+          Use the bookmark on any title to save it here. {places.watchlist}
+        </Empty>
+      }
+      none={(type) => (type === 'movie' ? 'No movies on your Watchlist' : 'No shows on your Watchlist')}
+    />
+  );
+}
+
+/** The second list: titles marked with the heart. Where it is kept follows Settings → Accounts. */
+function Favourites() {
+  const favourites = useHistory((s) => s.favourites);
+  const places = useListPlaces();
+  return (
+    <TitleList
+      items={favourites}
+      empty={
+        <Empty icon={<Heart size={40} />} title="No favourites yet">
+          Use the heart on any title to keep it here. {places.favourites}
+        </Empty>
+      }
+      none={(type) => (type === 'movie' ? 'No movies among your favourites' : 'No shows among your favourites')}
+    />
+  );
+}
+
+/** A list of titles kept by the profile (the watchlist, the favourites) as a grid, by type and in the order chosen. */
+function TitleList({ items: library, empty, none }: { items: Record<string, LibraryItem>; empty: React.ReactNode; none: (type: 'movie' | 'series') => string }) {
   const cards = useHistory((s) => s.cards);
   const [sort, setSort] = useState<Sort>('added');
   const [type, setType] = useState<'all' | 'movie' | 'series'>('all');
@@ -134,13 +195,7 @@ function Watchlist() {
   const [gridRef, range] = useVisibleRange<HTMLDivElement>(items.length);
   useCardArt(items, { range });
   const previews = useMemo((): MetaPreview[] => items.map((i) => ({ id: i.metaId, type: i.type, name: i.name ?? '', poster: i.poster, background: i.background, releaseInfo: i.year })), [items]);
-  if (!Object.keys(library).length) {
-    return (
-      <Empty icon={<LibraryIcon size={40} />} title="Your Watchlist is empty">
-        Use the bookmark on any title to save it here. With PublicMetaDB connected, it syncs with your watchlist there.
-      </Empty>
-    );
-  }
+  if (!Object.keys(library).length) return <>{empty}</>;
   return (
     <>
       <div className="toolbar">
@@ -164,15 +219,64 @@ function Watchlist() {
           ]}
         />
       </div>
-      <div ref={gridRef}>
-        <PosterGrid items={previews} />
-      </div>
+      {/* The grid's element stays (it is what is measured); a filter that leaves nothing says so. */}
+      <div ref={gridRef}>{items.length ? <PosterGrid items={previews} /> : <Empty title={none(type === 'movie' ? 'movie' : 'series')} />}</div>
+    </>
+  );
+}
+
+/**
+ * The shows the profile stopped watching. Each stays out of Continue Watching, Upcoming and the
+ * Calendar until it is played again or taken up again here.
+ */
+function DroppedList() {
+  const dropped = useHistory((s) => s.dropped);
+  const cards = useHistory((s) => s.cards);
+  const tracker = useTracker((s) => s.account?.provider ?? null);
+  const items = useMemo(() => droppedList(dropped).map((d) => withCard(d, cards)), [dropped, cards]);
+  useCardArt(items);
+  if (!items.length) {
+    return (
+      <Empty icon={<CircleSlash size={40} />} title="No dropped shows">
+        “Stop watching this show” in a show’s menu puts it here: it then stays out of Continue Watching and Upcoming, also when new episodes air.
+      </Empty>
+    );
+  }
+  return (
+    <>
+      <p className="dropped-note">
+        These shows stay out of Continue Watching, Upcoming and the Calendar, also when new episodes air. What you watched of them is kept. Playing one, or Resume watching here, brings it back.{' '}
+        {tracker ? TRACKER_LISTS[tracker].droppedNote : 'No tracker is connected, so this list is kept on this PC.'}
+      </p>
+      <ul className="manage-list">
+        {items.map((d) => (
+          <li key={d.metaId} className="manage-item">
+            <button className="manage-item__main" onClick={() => navigate({ name: 'title', type: 'series', id: d.metaId })}>
+              <Img src={d.poster ?? d.background} alt="" className="manage-item__img" fallback={<span className="manage-item__mono">{(d.name ?? '?')[0]}</span>} />
+              <span className="manage-item__text">
+                <span className="manage-item__title">{d.name ?? d.metaId}</span>
+                <span className="manage-item__sub">
+                  Dropped {new Date(d.at).toLocaleDateString(undefined, { dateStyle: 'medium' })}
+                  {tracker ? (d.synced ? ` · on ${trackerName(tracker)} too` : ' · on this PC only') : ''}
+                </span>
+              </span>
+            </button>
+            <div className="manage-item__actions">
+              <Button variant="secondary" size="sm" icon={<Play size={15} />} onClick={() => resumeShow({ metaId: d.metaId, name: d.name })}>
+                Resume watching
+              </Button>
+            </div>
+          </li>
+        ))}
+      </ul>
     </>
   );
 }
 
 function ContinueGrid() {
-  const { items, loading } = useContinueWatching(200, { art: false });
+  // Everything in progress (Home shows the first of these), with the cards that wait for an
+  // episode when Settings → Home layout asks for air dates.
+  const { items, loading, now } = useContinueRow({ limit: 200, art: false });
   const [gridRef, range] = useVisibleRange<HTMLDivElement>(items.length);
   // Wide cards show the title's logo, so that is asked for too.
   useCardArt(items, { range, logo: true });
@@ -184,13 +288,14 @@ function ContinueGrid() {
           key={`${it.type}:${it.metaId}`}
           title={{ metaId: it.metaId, type: it.type, name: it.name, poster: it.poster, background: it.background, logo: it.logo }}
           image={it.still && it.kind === 'resume' ? it.still : it.background ?? it.still}
-          subtitle={it.type === 'series' && it.season !== undefined ? `${it.kind === 'next' ? 'Next · ' : ''}S${it.season} E${it.episode}${it.episodeTitle ? ` · ${it.episodeTitle}` : ''}` : undefined}
+          subtitle={continueLine(it, now)}
           progress={it.progress}
           remainingS={it.durationS && it.positionS && !it.estimated ? it.durationS - it.positionS : undefined}
           continueKey={it.key}
           season={it.season}
           episode={it.episode}
-          onPlay={() => void playContinue(it)}
+          airsAt={it.airsAt}
+          onPlay={() => openContinue(it)}
         />
       ))}
     </div>
@@ -276,7 +381,8 @@ function CollectionsManager() {
         <Button variant="ghost" icon={<Upload size={16} />} onClick={() => file.current?.click()}>
           Import collection JSON
         </Button>
-        <input ref={file} type="file" accept=".json,application/json" hidden onChange={(e) => e.target.files?.[0] && void importFile(e.target.files[0])} />
+        {/* Emptied after each pick: the same file chosen again (after a failed import, or a fix to it) is a change too. */}
+        <input ref={file} type="file" accept=".json,application/json" hidden onChange={(e) => (e.target.files?.[0] && void importFile(e.target.files[0]), (e.target.value = ''))} />
       </div>
       {!collections.length ? (
         <Empty icon={<FolderPlus size={40} />} title="No collections">Import a collection file, such as one shared by the community, or import lists from Trakt, MDBList or a media server.</Empty>
@@ -309,7 +415,16 @@ function CollectionsManager() {
                   size="sm"
                   onClick={() => {
                     remove(c.id);
-                    toast.info(`${c.title} deleted`, { label: 'Undo', run: () => merge([c]) });
+                    // Its pages leave history with it, so Back never lands on a collection that is gone.
+                    useNav.getState().drop((r) => (r.name === 'collection' || r.name === 'collection-edit') && r.id === c.id);
+                    toast.info(`${c.title} deleted`, {
+                      label: 'Undo',
+                      // Back where it was in this list, not at the end of it.
+                      run: () => {
+                        merge([c]);
+                        useCollections.getState().move(c.id, i);
+                      },
+                    });
                   }}
                 >
                   <Trash2 size={16} />
@@ -325,25 +440,36 @@ function CollectionsManager() {
 
 // ---------- Calendar ----------
 
-const DAY = 24 * 3600 * 1000;
+/** The calendar looks at the clock again this often while it stays on show. */
+const CALENDAR_STEP_MS = 10 * 60 * 1000;
 
 export function Calendar() {
   const watched = useHistory((s) => s.watched);
-  const progress = useHistory((s) => s.progress);
-  const library = useHistory((s) => s.library);
-  const [range, setRange] = useState<'upcoming' | 'recent'>('upcoming');
+  const [range, setRange] = useState<CalendarRange>('upcoming');
+  // The screen stays mounted behind others, for days when the app is left open: it is drawn again
+  // each time it comes back on show, and every ten minutes while it is, so "Today" is today.
+  const { active } = useScreen();
+  const [, setTick] = useState(0);
+  useEffect(() => {
+    if (!active) return;
+    const t = window.setInterval(() => setTick((n) => n + 1), CALENDAR_STEP_MS);
+    return () => window.clearInterval(t);
+  }, [active]);
 
-  // Shows being watched (recent activity) or on the watchlist.
-  const shows = useMemo(() => {
-    const recent = new Map<string, number>();
-    for (const w of Object.values(watched)) if (w.type === 'series') recent.set(w.metaId, Math.max(recent.get(w.metaId) ?? 0, w.at));
-    for (const p of Object.values(progress)) if (p.type === 'series') recent.set(p.metaId, Math.max(recent.get(p.metaId) ?? 0, p.updatedAt));
-    for (const l of Object.values(library)) if (l.type === 'series') recent.set(l.metaId, Math.max(recent.get(l.metaId) ?? 0, l.addedAt));
-    return [...recent.entries()].sort((a, b) => b[1] - a[1]).slice(0, 60).map(([id]) => id);
-  }, [watched, progress, library]);
-
-  const metas = useQueries({ queries: shows.map((id) => ({ queryKey: ['meta', 'series', id, 'cw'], queryFn: ({ signal }: { signal: AbortSignal }) => fetchMeta('series', id, signal), staleTime: 3 * 3600 * 1000 })) });
+  // Shows being watched (recent activity) or on the watchlist, without the ones that were
+  // dropped. The same lookup Home's Upcoming row uses (library/useFollowed), asked a few at a time.
+  const followed = useFollowed();
+  const shows = useMemo(() => followed.shows.map((s) => s.id), [followed.shows]);
+  const metas = followed.queries;
+  // Back on show: shows that did not answer are asked again, and so is anything older than its
+  // three hours (a mounted screen is otherwise never asked again, however long it waits).
+  const refetchDue = followed.refetchDue;
+  useEffect(() => {
+    if (active) refetchDue();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [active]);
   const now = Date.now();
+  const step = Math.floor(now / CALENDAR_STEP_MS);
   const entries = useMemo(() => {
     const out: { date: number; metaId: string; name: string; poster?: string; background?: string; ep: EpisodeRef; meta: NonNullable<(typeof metas)[number]['data']> }[] = [];
     metas.forEach((q, i) => {
@@ -355,14 +481,14 @@ export function Calendar() {
         // A date with no time of day is that calendar day here, not midnight UTC (see airTime).
         const d = airTime(ep.released);
         if (!Number.isFinite(d)) continue;
-        const inRange = range === 'upcoming' ? d >= now - DAY && d <= now + 45 * DAY : d < now && d >= now - 21 * DAY;
-        if (inRange) out.push({ date: d, metaId: shows[i], name: m.name, poster: m.poster, background: m.background, ep, meta: m });
+        if (inCalendarRange(range, d, now)) out.push({ date: d, metaId: shows[i], name: m.name, poster: m.poster, background: m.background, ep, meta: m });
       }
     });
     out.sort((a, b) => (range === 'upcoming' ? a.date - b.date : b.date - a.date));
     return out;
+    // `step` stands for the clock: what is in range moves on with it.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [metas.map((q) => q.dataUpdatedAt).join(','), range, shows]);
+  }, [metas.map((q) => q.dataUpdatedAt).join(','), range, shows, step]);
 
   const groups = useMemo(() => {
     const map = new Map<string, typeof entries>();
@@ -373,7 +499,20 @@ export function Calendar() {
     return [...map.entries()];
   }, [entries, now]);
 
-  const loading = metas.some((q) => q.isLoading);
+  const failed = metas.filter((q) => q.isError).length;
+  const view = calendarView({
+    shows: shows.length,
+    entries: entries.length,
+    loading: metas.filter((q) => q.isLoading).length,
+    failed,
+    missing: metas.filter((q) => q.isSuccess && !q.data).length,
+  });
+  const retrying = metas.some((q) => q.isError && q.isFetching);
+  const tryAgain = (
+    <Button variant="secondary" busy={retrying} onClick={refetchDue}>
+      Try again
+    </Button>
+  );
   return (
     <div className="screen-pad">
       <header className="page-head">
@@ -388,12 +527,34 @@ export function Calendar() {
           ]}
         />
       </header>
-      {!shows.length ? (
+      {view === 'no-shows' ? (
         <Empty icon={<CalendarDays size={40} />} title="No shows to follow yet">Shows you watch or add to your Watchlist appear here when new episodes air.</Empty>
-      ) : !loading && !groups.length ? (
-        <Empty title={range === 'upcoming' ? 'Nothing airing in the next six weeks' : 'Nothing aired in the last three weeks'} />
+      ) : view === 'loading' ? (
+        <div className="empty">
+          <Spinner />
+        </div>
+      ) : view === 'failed' ? (
+        <Empty icon={<CalendarDays size={40} />} title="The calendar did not load" action={tryAgain}>
+          Your metadata addons did not answer, so there are no air dates to show.
+        </Empty>
+      ) : view === 'no-metadata' ? (
+        <Empty icon={<CalendarDays size={40} />} title="No air dates for your shows">
+          None of your metadata addons has the shows you follow. Episodes and their air dates come from a metadata addon (Settings → Addons).
+        </Empty>
+      ) : view === 'empty' ? (
+        <Empty title={range === 'upcoming' ? 'Nothing airing in the next six weeks' : 'Nothing aired in the last three weeks'} action={failed > 0 ? tryAgain : undefined}>
+          {failed > 0 ? `${failed} of your ${shows.length} shows did not load, so this may not be all of it.` : undefined}
+        </Empty>
       ) : (
         <div className="calendar">
+          {failed > 0 && (
+            <p className="load-more calendar__note">
+              {failed} of your {shows.length} shows did not load.
+              <button className="row__more" onClick={refetchDue}>
+                Try again
+              </button>
+            </p>
+          )}
           {groups.map(([label, list]) => (
             <section key={label} className="calendar__day">
               <h2 className="calendar__date">{label}</h2>

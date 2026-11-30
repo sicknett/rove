@@ -85,9 +85,34 @@ export type HistoryOp = (
 /** A watchlist add or removal waiting to go to the tracker. Its key is `list:<title key>`. */
 export type ListOp = { op: 'list-add' | 'list-remove'; key: string; metaId: string; type: MediaType; tmdbId?: number; name?: string; at: number } & Tried;
 
-export type OutboxOp = HistoryOp | ListOp;
+/** A favourite added or taken away, waiting to go to the tracker. Its key is `fav:<title key>`. */
+export type FavouriteOp = { op: 'fav-add' | 'fav-remove'; key: string; metaId: string; type: MediaType; tmdbId?: number; name?: string; at: number } & Tried;
+
+/** A show dropped or taken up again, waiting to go to the tracker. Its key is `drop:<title key>`. */
+export type DropOp = { op: 'drop' | 'undrop'; key: string; metaId: string; type: MediaType; tmdbId?: number; name?: string; at: number } & Tried;
+
+export type OutboxOp = HistoryOp | ListOp | FavouriteOp | DropOp;
 
 export const isListOp = (op: OutboxOp): op is ListOp => op.op === 'list-add' || op.op === 'list-remove';
+export const isFavouriteOp = (op: OutboxOp): op is FavouriteOp => op.op === 'fav-add' || op.op === 'fav-remove';
+export const isDropOp = (op: OutboxOp): op is DropOp => op.op === 'drop' || op.op === 'undrop';
+/** A change to progress or watched marks, as against one to a list. */
+export const isHistoryOp = (op: OutboxOp): op is HistoryOp => !isListOp(op) && !isFavouriteOp(op) && !isDropOp(op);
+
+/**
+ * A show the profile stopped watching. It stays out of Continue Watching, Upcoming and the
+ * Calendar, also when new episodes air, until it is played again or taken up again by hand.
+ * Nothing of its history is touched.
+ */
+export interface DroppedShow extends TitleCard {
+  metaId: string;
+  type: MediaType;
+  /** When it was dropped. */
+  at: number;
+  tmdbId?: number;
+  /** The tracker has it as dropped too (it came from there, or the drop was sent). */
+  synced?: boolean;
+}
 
 export interface HistoryDoc {
   version: 1;
@@ -95,6 +120,10 @@ export interface HistoryDoc {
   watched: Record<string, WatchedEntry>;
   /** Title key (see addons/ids titleKey) -> watchlist item. */
   library: Record<string, LibraryItem>;
+  /** Title key -> favourite. A second list beside the watchlist, kept the same way. */
+  favourites: Record<string, LibraryItem>;
+  /** Title key -> a show that was dropped. */
+  dropped: Record<string, DroppedShow>;
   /** Title key -> when it was removed from Continue Watching. Newer activity brings it back. */
   dismissed: Record<string, number>;
   /** Title key -> card art, so rows show instantly on start. */
@@ -102,7 +131,7 @@ export interface HistoryDoc {
   outbox: OutboxOp[];
 }
 
-const empty = (): HistoryDoc => ({ version: 1, progress: {}, watched: {}, library: {}, dismissed: {}, cards: {}, outbox: [] });
+const empty = (): HistoryDoc => ({ version: 1, progress: {}, watched: {}, library: {}, favourites: {}, dropped: {}, dismissed: {}, cards: {}, outbox: [] });
 
 /** Under this share of a title nothing is kept (an accidental start). */
 export const MIN_RESUME_PERCENT = 2;
@@ -128,7 +157,7 @@ export interface RemoteHistory {
   progress: ProgressEntry[];
   watched: WatchedEntry[];
   /** Parts that failed or were cut short: what they list is merged in, nothing is removed for being absent. */
-  incomplete?: ('progress' | 'watched' | 'watchlist')[];
+  incomplete?: ('progress' | 'watched' | 'watchlist' | 'favourites' | 'dropped')[];
   /** The tracker holds no position past this share of a title (see tracking/types PullResult). */
   resumeCap?: number;
 }
@@ -156,6 +185,29 @@ interface HistoryState extends HistoryDoc {
   undismiss: (metaId: string, type?: MediaType) => void;
   toggleLibrary: (item: Omit<LibraryItem, 'addedAt'>) => boolean;
   setLibrary: (items: Record<string, LibraryItem>) => void;
+  /** Adds a title to the favourites, or takes it off. True when it is a favourite afterwards. */
+  toggleFavourite: (item: Omit<LibraryItem, 'addedAt'>) => boolean;
+  setFavourites: (items: Record<string, LibraryItem>) => void;
+  /**
+   * Stops watching a show: it leaves Continue Watching (as `dismiss` does) and is remembered as
+   * dropped, so Upcoming and the Calendar leave it out and new episodes do not bring it back.
+   */
+  dropShow: (item: Omit<DroppedShow, 'at' | 'synced' | 'type'> & { type?: MediaType }) => void;
+  /** Takes a dropped show up again. False when it was not dropped. */
+  resumeShow: (metaId: string, type?: MediaType) => boolean;
+  setDropped: (items: Record<string, DroppedShow>) => void;
+  /**
+   * Forgets what the place a list is sent to holds, and drops changes still waiting to go there:
+   * the list is about to be sent somewhere else (or nowhere), which must neither receive changes
+   * meant for the old place nor take what it lacks for removed.
+   */
+  forgetListSync: (list: 'library' | 'favourites') => void;
+  /** Queues an add for every title of a list that the place it is sent to does not have yet. The number queued. */
+  sendUnsynced: (list: 'library' | 'favourites') => number;
+  /** Removes every resume point here. Nothing is sent: a tracker that holds them gives them back at its next sync. */
+  clearResumePoints: () => number;
+  /** Forgets the names and pictures remembered for titles (they are looked up again as they are shown). The number forgotten. */
+  clearCards: () => number;
   rememberCard: (metaId: string, type: MediaType, card: TitleCard) => void;
   /** `rememberCard` for many titles at once: one change to the store and one write, not one per title. */
   rememberCards: (list: { metaId: string; type: MediaType; card: TitleCard }[]) => void;
@@ -172,7 +224,7 @@ interface HistoryState extends HistoryDoc {
    * and count a try; `synced` keys are flagged as known to the tracker. An op replaced by a
    * newer change to the same key in the meantime is left alone.
    */
-  settleOutbox: (result: { done?: OutboxOp[]; failed?: OutboxOp[]; synced?: { progress?: string[]; watched?: string[]; library?: string[] } }) => void;
+  settleOutbox: (result: { done?: OutboxOp[]; failed?: OutboxOp[]; synced?: { progress?: string[]; watched?: string[]; library?: string[]; favourites?: string[]; dropped?: string[] } }) => void;
   /** Moves entries kept under a `tmdb:` id to the IMDb id the id map knows by now. True when anything moved. */
   rekey: () => boolean;
   /** Forgets which entries the tracker has: on connecting another account, or none, so its pull removes nothing. */
@@ -197,13 +249,24 @@ const finished = new Set<string>();
 const queued = new Map<string, number>();
 
 function snapshot(s: HistoryState): HistoryDoc {
-  return { version: 1, progress: s.progress, watched: s.watched, library: s.library, dismissed: s.dismissed, cards: s.cards, outbox: s.outbox };
+  return { version: 1, progress: s.progress, watched: s.watched, library: s.library, favourites: s.favourites, dropped: s.dropped, dismissed: s.dismissed, cards: s.cards, outbox: s.outbox };
 }
 
 /** A stored document with anything missing or malformed replaced by empty. */
 function readDoc(doc: Partial<HistoryDoc> | null | undefined): HistoryDoc {
   const obj = <T>(v: unknown): Record<string, T> => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, T>) : {});
-  return { version: 1, progress: obj(doc?.progress), watched: obj(doc?.watched), library: obj(doc?.library), dismissed: obj(doc?.dismissed), cards: obj(doc?.cards), outbox: Array.isArray(doc?.outbox) ? doc.outbox : [] };
+  return {
+    version: 1,
+    progress: obj(doc?.progress),
+    watched: obj(doc?.watched),
+    library: obj(doc?.library),
+    // Files from before there were favourites and dropped shows have neither.
+    favourites: obj(doc?.favourites),
+    dropped: obj(doc?.dropped),
+    dismissed: obj(doc?.dismissed),
+    cards: obj(doc?.cards),
+    outbox: Array.isArray(doc?.outbox) ? doc.outbox : [],
+  };
 }
 
 /** Without the keys whose value is undefined, so a spread does not blank what is already known. */
@@ -213,6 +276,16 @@ function defined<T extends object>(o: T): Partial<T> {
 
 const sameOp = (a: OutboxOp, b: OutboxOp) => a.op === b.op && a.key === b.key && a.at === b.at;
 const listKey = (title: string) => `list:${title}`;
+const favKey = (title: string) => `fav:${title}`;
+const dropKey = (title: string) => `drop:${title}`;
+
+/** The newest sign of a show being watched: its latest watched mark or saved position. */
+function lastActivity(s: Pick<HistoryDoc, 'progress' | 'watched'>, metaId: string): number {
+  let at = 0;
+  for (const w of Object.values(s.watched)) if (w.metaId === metaId && w.type === 'series' && w.at > at) at = w.at;
+  for (const p of Object.values(s.progress)) if (p.metaId === metaId && p.type === 'series' && p.updatedAt > at) at = p.updatedAt;
+  return at;
+}
 
 export const useHistory = create<HistoryState>((set, get) => {
   /** `lazy`: for position saves while playing, which can wait for the next periodic write. */
@@ -231,6 +304,34 @@ export const useHistory = create<HistoryState>((set, get) => {
       lazyTimer = undefined;
     }
     writer.save(snapshot(get()));
+  };
+
+  /**
+   * `patch` with the show taken off the dropped list when it is one: playing a dropped show is
+   * taking it up again, and the tracker is told so.
+   */
+  const played = (s: HistoryState, patch: Partial<HistoryDoc>, metaId: string, type: MediaType, at: number): Partial<HistoryDoc> => {
+    const title = titleKey(metaId, type);
+    const was = s.dropped[title];
+    if (!was) return patch;
+    const dropped = { ...s.dropped };
+    delete dropped[title];
+    const op: DropOp = { op: 'undrop', key: dropKey(title), metaId, type, tmdbId: was.tmdbId, name: was.name, at };
+    return { ...patch, dropped, outbox: dedupeOutbox([...(patch.outbox ?? s.outbox), op]) };
+  };
+
+  /** One switch of a title on a list kept like the watchlist: the list afterwards, and the change for its tracker. */
+  const toggled = (all: Record<string, LibraryItem>, item: Omit<LibraryItem, 'addedAt'>, keyOf: (title: string) => string, ops: readonly ['list-add', 'list-remove'] | readonly ['fav-add', 'fav-remove']) => {
+    const metaId = canonicalNow(item.metaId, item.type);
+    const title = titleKey(metaId, item.type);
+    const next = { ...all };
+    const had = next[title];
+    const at = Date.now();
+    const tmdbId = item.tmdbId ?? had?.tmdbId ?? tmdbTitleNumber(item.metaId) ?? undefined;
+    if (had) delete next[title];
+    else next[title] = { ...defined(item), metaId, type: item.type, tmdbId, synced: undefined, addedAt: at };
+    const op = { op: had ? ops[1] : ops[0], key: keyOf(title), metaId, type: item.type, tmdbId, name: item.name ?? had?.name, at } as ListOp | FavouriteOp;
+    return { next, op, added: !had };
   };
 
   return {
@@ -304,7 +405,7 @@ export const useHistory = create<HistoryState>((set, get) => {
         const outbox = [...s.outbox.filter((o) => o.key !== key), { op: 'watched' as const, key, at }];
         finished.add(key);
         queued.delete(key);
-        commit({ progress, watched: { ...s.watched, [key]: entry }, outbox });
+        commit(played(s, { progress, watched: { ...s.watched, [key]: entry }, outbox }, metaId, input.type, at));
         return 'watched';
       }
       if (percent < RESTART_PERCENT) finished.delete(key);
@@ -331,7 +432,7 @@ export const useHistory = create<HistoryState>((set, get) => {
         delete dismissed[title];
         patch.dismissed = dismissed;
       }
-      commit(patch, !sync);
+      commit(played(s, patch, metaId, input.type, at), !sync);
       return 'saved';
     },
 
@@ -339,6 +440,7 @@ export const useHistory = create<HistoryState>((set, get) => {
       const watched = { ...get().watched };
       const progress = { ...get().progress };
       const outbox = [...get().outbox];
+      let dropped = get().dropped;
       let marked = 0;
       for (const it of items) {
         const metaId = canonicalNow(it.metaId, it.type);
@@ -349,6 +451,14 @@ export const useHistory = create<HistoryState>((set, get) => {
         // tracker is not sent a second play.
         if (prev && (finished.has(key) || (at >= prev.at && at - prev.at < REPEAT_GAP_MS))) continue;
         marked++;
+        // Something of a dropped show watched since it was dropped: it has been taken up again.
+        const title = titleKey(metaId, it.type);
+        const was = dropped[title];
+        if (was && at > was.at) {
+          if (dropped === get().dropped) dropped = { ...dropped };
+          delete dropped[title];
+          outbox.push({ op: 'undrop', key: dropKey(title), metaId, type: it.type, tmdbId: was.tmdbId, name: was.name, at });
+        }
         // Marking what is already marked is watching it again; callers that mark many at once
         // leave out the ones already watched.
         const plays = prev ? (prev.plays ?? 1) + 1 : undefined;
@@ -357,7 +467,7 @@ export const useHistory = create<HistoryState>((set, get) => {
         queued.delete(key);
         outbox.push({ op: 'watched', key, at });
       }
-      if (marked) commit({ watched, progress, outbox: dedupeOutbox(outbox) });
+      if (marked) commit({ watched, progress, outbox: dedupeOutbox(outbox), ...(dropped === get().dropped ? {} : { dropped }) });
     },
 
     unmarkWatched(items) {
@@ -403,18 +513,95 @@ export const useHistory = create<HistoryState>((set, get) => {
     },
 
     toggleLibrary(item) {
-      const metaId = canonicalNow(item.metaId, item.type);
-      const title = titleKey(metaId, item.type);
-      const library = { ...get().library };
-      const had = library[title];
-      const at = Date.now();
-      const tmdbId = item.tmdbId ?? had?.tmdbId ?? tmdbTitleNumber(item.metaId) ?? undefined;
-      if (had) delete library[title];
-      else library[title] = { ...defined(item), metaId, type: item.type, tmdbId, synced: undefined, addedAt: at };
       // The tracker hears about it through the outbox, so a change made offline is not lost.
-      const op: ListOp = { op: had ? 'list-remove' : 'list-add', key: listKey(title), metaId, type: item.type, tmdbId, name: item.name ?? had?.name, at };
-      commit({ library, outbox: dedupeOutbox([...get().outbox, op]) });
-      return !had;
+      const { next, op, added } = toggled(get().library, item, listKey, ['list-add', 'list-remove']);
+      commit({ library: next, outbox: dedupeOutbox([...get().outbox, op]) });
+      return added;
+    },
+
+    setFavourites(items) {
+      commit({ favourites: items });
+    },
+
+    toggleFavourite(item) {
+      const { next, op, added } = toggled(get().favourites, item, favKey, ['fav-add', 'fav-remove']);
+      commit({ favourites: next, outbox: dedupeOutbox([...get().outbox, op]) });
+      return added;
+    },
+
+    setDropped(items) {
+      // As a tracker's list is merged in. Continue Watching follows: a show dropped elsewhere
+      // leaves it as one dropped here does, and one taken up again elsewhere may come back.
+      const s = get();
+      const dismissed = { ...s.dismissed };
+      for (const [title, d] of Object.entries(items)) if (!s.dropped[title]) dismissed[title] = Math.max(dismissed[title] ?? 0, d.at);
+      for (const [title, was] of Object.entries(s.dropped)) if (!items[title] && dismissed[title] !== undefined && dismissed[title] <= was.at) delete dismissed[title];
+      commit({ dropped: items, dismissed });
+    },
+
+    dropShow(item) {
+      const type = item.type ?? 'series';
+      const metaId = canonicalNow(item.metaId, type);
+      const title = titleKey(metaId, type);
+      const s = get();
+      if (s.dropped[title]) return;
+      const at = Date.now();
+      const tmdbId = item.tmdbId ?? tmdbTitleNumber(item.metaId) ?? undefined;
+      const card = s.cards[title];
+      const entry: DroppedShow = { ...defined({ name: item.name ?? card?.name, poster: item.poster ?? card?.poster, background: item.background ?? card?.background, logo: item.logo ?? card?.logo, year: item.year ?? card?.year }), metaId, type, tmdbId, at };
+      const op: DropOp = { op: 'drop', key: dropKey(title), metaId, type, tmdbId, name: entry.name, at };
+      // Out of Continue Watching the way a removal takes it out: until there is newer activity.
+      commit({ dropped: { ...s.dropped, [title]: entry }, dismissed: { ...s.dismissed, [title]: at }, outbox: dedupeOutbox([...s.outbox, op]) });
+    },
+
+    resumeShow(metaId, type = 'series') {
+      const id = canonicalNow(metaId, type);
+      const title = titleKey(id, type);
+      const s = get();
+      const was = s.dropped[title];
+      if (!was) return false;
+      const dropped = { ...s.dropped };
+      delete dropped[title];
+      const dismissed = { ...s.dismissed };
+      // Only the removal the drop itself made: one made since, by hand, stands.
+      if (dismissed[title] !== undefined && dismissed[title] <= was.at) delete dismissed[title];
+      const op: DropOp = { op: 'undrop', key: dropKey(title), metaId: id, type, tmdbId: was.tmdbId, name: was.name, at: Date.now() };
+      commit({ dropped, dismissed, outbox: dedupeOutbox([...s.outbox, op]) });
+      return true;
+    },
+
+    forgetListSync(list) {
+      const s = get();
+      const mine = list === 'library' ? isListOp : isFavouriteOp;
+      const clear = (all: Record<string, LibraryItem>) => Object.fromEntries(Object.entries(all).map(([k, v]) => [k, v.synced ? { ...v, synced: undefined } : v]));
+      commit({ [list]: clear(s[list]), outbox: s.outbox.filter((o) => !mine(o)) });
+    },
+
+    sendUnsynced(list) {
+      const s = get();
+      const keyOf = list === 'library' ? listKey : favKey;
+      const waiting = new Set(s.outbox.map((o) => o.key));
+      const at = Date.now();
+      const ops = Object.entries(s[list])
+        .filter(([title, item]) => !item.synced && !waiting.has(keyOf(title)))
+        .map(([title, item], n) => ({ op: list === 'library' ? 'list-add' : 'fav-add', key: keyOf(title), metaId: item.metaId, type: item.type, tmdbId: item.tmdbId, name: item.name, at: at + n }) as ListOp | FavouriteOp);
+      if (ops.length) commit({ outbox: dedupeOutbox([...s.outbox, ...ops]) });
+      return ops.length;
+    },
+
+    clearResumePoints() {
+      const n = Object.keys(get().progress).length;
+      if (!n) return 0;
+      queued.clear();
+      // Positions waiting to be sent go too: there is nothing left to send.
+      commit({ progress: {}, outbox: get().outbox.filter((o) => o.op !== 'resume') });
+      return n;
+    },
+
+    clearCards() {
+      const n = Object.keys(get().cards).length;
+      if (n) commit({ cards: {} });
+      return n;
     },
 
     rememberCard(metaId, type, card) {
@@ -455,10 +642,14 @@ export const useHistory = create<HistoryState>((set, get) => {
       const cards = scrub(s.cards);
       const library = scrub(s.library);
       const progress = scrub(s.progress);
+      const favourites = scrub(s.favourites);
+      const dropped = scrub(s.dropped);
       if (cards) patch.cards = cards;
       if (library) patch.library = library;
       if (progress) patch.progress = progress;
-      if (cards || library || progress) commit(patch);
+      if (favourites) patch.favourites = favourites;
+      if (dropped) patch.dropped = dropped;
+      if (cards || library || progress || favourites || dropped) commit(patch);
     },
 
     applyRemote(remote, pulledAt) {
@@ -521,7 +712,15 @@ export const useHistory = create<HistoryState>((set, get) => {
         // A title watched elsewhere has no resume point any more.
         if (progress[r.key] && progress[r.key].updatedAt <= at) delete progress[r.key];
       }
-      commit({ progress, watched, outbox: outbox.length === s.outbox.length ? s.outbox : dedupeOutbox(outbox) });
+      // A dropped show watched since, on another device: it has been taken up again.
+      let dropped = s.dropped;
+      for (const [title, d] of Object.entries(s.dropped)) {
+        if (lastActivity({ progress, watched }, d.metaId) <= d.at) continue;
+        if (dropped === s.dropped) dropped = { ...dropped };
+        delete dropped[title];
+        outbox.push({ op: 'undrop', key: dropKey(title), metaId: d.metaId, type: d.type, tmdbId: d.tmdbId, name: d.name, at: Date.now() });
+      }
+      commit({ progress, watched, outbox: outbox.length === s.outbox.length ? s.outbox : dedupeOutbox(outbox), ...(dropped === s.dropped ? {} : { dropped }) });
     },
 
     settleOutbox({ done = [], failed = [], synced = {} }) {
@@ -540,9 +739,13 @@ export const useHistory = create<HistoryState>((set, get) => {
       const progress = flag(s.progress, synced.progress);
       const watched = flag(s.watched, synced.watched);
       const library = flag(s.library, synced.library);
+      const favourites = flag(s.favourites, synced.favourites);
+      const dropped = flag(s.dropped, synced.dropped);
       if (progress) patch.progress = progress;
       if (watched) patch.watched = watched;
       if (library) patch.library = library;
+      if (favourites) patch.favourites = favourites;
+      if (dropped) patch.dropped = dropped;
       commit(patch);
     },
 
@@ -564,13 +767,15 @@ export const useHistory = create<HistoryState>((set, get) => {
     forgetTracker() {
       const s = get();
       const clear = <T extends { synced?: boolean }>(all: Record<string, T>): Record<string, T> => Object.fromEntries(Object.entries(all).map(([k, v]) => [k, v.synced ? { ...v, synced: undefined } : v]));
-      commit({ progress: clear(s.progress), watched: clear(s.watched), library: clear(s.library) });
+      commit({ progress: clear(s.progress), watched: clear(s.watched), library: clear(s.library), favourites: clear(s.favourites), dropped: clear(s.dropped) });
     },
 
     clearAll() {
       finished.clear();
       queued.clear();
-      commit(empty());
+      // Favourites are a list the person made, not history: they stay, with nothing waiting to be sent.
+      const s = get();
+      commit({ ...empty(), favourites: s.favourites });
     },
   };
 });
@@ -671,21 +876,28 @@ export function rekeyHistory(doc: HistoryDoc, canonical: (metaId: string, type: 
     changed = true;
   }
 
-  const library: Record<string, LibraryItem> = {};
-  const libraryMoves: [string, LibraryItem][] = [];
-  for (const [k, item] of Object.entries(doc.library)) {
-    const to = moveTo(item.metaId, item.type);
-    const key = titleKey(to ?? item.metaId, item.type);
-    if (key === k) library[k] = item;
-    else libraryMoves.push([key, to ? { ...item, metaId: to, tmdbId: item.tmdbId ?? tmdbTitleNumber(item.metaId) ?? undefined } : item]);
-  }
-  for (const [key, item] of libraryMoves) {
-    const there = library[key];
-    const [keep, drop] = !there || item.addedAt > there.addedAt ? [item, there] : [there, item];
-    // `defined`: a field the kept item holds as undefined does not blank the other one's art.
-    library[key] = { ...drop, ...defined(keep), name: keep.name ?? drop?.name, poster: keep.poster ?? drop?.poster, synced: keep.synced || drop?.synced || undefined };
-    changed = true;
-  }
+  // A list kept by title (the watchlist, the favourites, the dropped shows), each item under its title key.
+  const moveTitled = <T extends { metaId: string; type: MediaType; tmdbId?: number; synced?: boolean } & TitleCard>(all: Record<string, T>, newer: (a: T, b: T) => boolean): Record<string, T> => {
+    const out: Record<string, T> = {};
+    const moves: [string, T][] = [];
+    for (const [k, item] of Object.entries(all)) {
+      const to = moveTo(item.metaId, item.type);
+      const key = titleKey(to ?? item.metaId, item.type);
+      if (key === k) out[k] = item;
+      else moves.push([key, to ? { ...item, metaId: to, tmdbId: item.tmdbId ?? tmdbTitleNumber(item.metaId) ?? undefined } : item]);
+    }
+    for (const [key, item] of moves) {
+      const there = out[key];
+      const [keep, drop] = !there || newer(item, there) ? [item, there] : [there, item];
+      // `defined`: a field the kept item holds as undefined does not blank the other one's art.
+      out[key] = { ...drop, ...defined(keep), name: keep.name ?? drop?.name, poster: keep.poster ?? drop?.poster, synced: keep.synced || drop?.synced || undefined } as T;
+      changed = true;
+    }
+    return out;
+  };
+  const library = moveTitled(doc.library, (a, b) => a.addedAt > b.addedAt);
+  const favourites = moveTitled(doc.favourites ?? {}, (a, b) => a.addedAt > b.addedAt);
+  const dropped = moveTitled(doc.dropped ?? {}, (a, b) => a.at > b.at);
 
   const cards: HistoryDoc['cards'] = {};
   const cardMoves: [string, HistoryDoc['cards'][string]][] = [];
@@ -721,13 +933,15 @@ export function rekeyHistory(doc: HistoryDoc, canonical: (metaId: string, type: 
         if (!to) return o;
         const tmdbId = o.tmdbId ?? tmdbTitleNumber(o.metaId) ?? undefined;
         if (isListOp(o)) return { ...o, metaId: to, tmdbId, key: listKey(titleKey(to, o.type)) };
+        if (isFavouriteOp(o)) return { ...o, metaId: to, tmdbId, key: favKey(titleKey(to, o.type)) };
+        if (isDropOp(o)) return { ...o, metaId: to, tmdbId, key: dropKey(titleKey(to, o.type)) };
         return { ...o, metaId: to, tmdbId, key: watchKey(to, o.season, o.episode) };
       }),
     );
     changed = true;
   }
 
-  return changed ? { doc: { version: 1, progress, watched, library, dismissed, cards, outbox }, keys } : null;
+  return changed ? { doc: { version: 1, progress, watched, library, favourites, dropped, dismissed, cards, outbox }, keys } : null;
 }
 
 /** The types (movie, series) a title id has entries under. */
@@ -739,9 +953,9 @@ function typesOf(doc: HistoryDoc, metaId: string): MediaType[] {
 }
 
 /** Titles still kept under a `tmdb:` id, each once: the ones whose IMDb id is worth asking for. */
-export function unmappedTitles(doc: Pick<HistoryDoc, 'progress' | 'watched' | 'library'>): { metaId: string; type: MediaType }[] {
+export function unmappedTitles(doc: Pick<HistoryDoc, 'progress' | 'watched' | 'library'> & Partial<Pick<HistoryDoc, 'favourites' | 'dropped'>>): { metaId: string; type: MediaType }[] {
   const out = new Map<string, { metaId: string; type: MediaType }>();
-  for (const all of [doc.progress, doc.watched, doc.library] as Record<string, { metaId: string; type: MediaType }>[]) {
+  for (const all of [doc.progress, doc.watched, doc.library, doc.favourites ?? {}, doc.dropped ?? {}] as Record<string, { metaId: string; type: MediaType }>[]) {
     for (const e of Object.values(all)) {
       if (tmdbTitleNumber(e.metaId) !== null) out.set(titleKey(e.metaId, e.type), { metaId: e.metaId, type: e.type });
     }

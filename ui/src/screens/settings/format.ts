@@ -30,3 +30,20 @@ export function hostOf(url: string): string {
     return url;
   }
 }
+
+/**
+ * How long slower addons are waited for. 0 is the player's own wait (4 seconds), and is what is
+ * stored for it, so the default stays the default if that wait is ever tuned.
+ */
+const WAITS: { value: number; label: string }[] = [
+  { value: 2, label: '2 seconds' },
+  { value: 0, label: '4 seconds' },
+  { value: 8, label: '8 seconds' },
+  { value: 15, label: '15 seconds' },
+];
+
+/** The stored wait as one of the choices: 4 seconds is the default under its other name. */
+export const waitChoice = (stored: number) => (!(stored > 0) || stored === 4 ? 0 : stored);
+
+/** The choices, with a wait saved from elsewhere (a backup) added so the one in effect is always shown. */
+export const waitChoices = (chosen: number) => (WAITS.some((w) => w.value === chosen) ? WAITS : [...WAITS, { value: chosen, label: `${chosen} seconds` }].sort((a, b) => (a.value || 4) - (b.value || 4)));

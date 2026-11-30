@@ -6,13 +6,14 @@ import { fetchSubtitles } from '../addons/client';
 import { parseId } from '../addons/ids';
 import { mpv } from '../bridge';
 import { episodesOf } from '../data/hooks';
-import { nextEpisode, type EpisodeRef } from '../library/continue';
+import { followingEpisode, type EpisodeRef } from '../library/continue';
 import { useHistory } from '../state/history';
 import { settingsNow, useSettings } from '../state/settings';
 import { useTracker } from '../tracking/sync';
 import { tmdbFor } from '../tracking/idmap';
 import { toast } from '../ui/toast';
-import { applyPlayerSettings, chooseTracks, normLang, rememberTracks, trackMemory } from './prefs';
+import { applyPlayerSettings, chooseTracks, isAnime, normLang, rememberTracks, subtitleDelaySeconds, trackMemory } from './prefs';
+import { autoFindSubtitles } from './subtitles/auto';
 import { forgetLink, onLeaveVideo, play, streamStarted, usePlayback, type Session } from './session';
 import { chapterSegments, fetchSegments, type Segment } from './skips';
 import { getPlayerState, knownPosition, onPlayerEvent, usePlayer } from './store';
@@ -29,6 +30,8 @@ let finishedSession = 0;
 let subtitlePickedIn = 0;
 /** The video a dead remembered link was last replaced for; a second failure in a row is shown, not retried. */
 let recoveredVideo: string | null = null;
+/** The video the subtitle timing default was last applied to; another source of the same video keeps what was set by hand. */
+let timedVideo: string | null = null;
 
 /**
  * Marks the session's video watched now, whatever share of it played: the user moved on during
@@ -48,6 +51,14 @@ function save(session: Session, sync: boolean) {
   // Not the live position: that reads 0 while a file loads and after it fails or is unloaded.
   const { pos, dur } = knownPosition();
   return record(session, sync, pos, dur);
+}
+
+/**
+ * Saves where the session's video is now and queues it for the tracker, as leaving the video
+ * does, while the video stays open. For the sleep timer, which stops playback for the person.
+ */
+export function saveProgressNow(session: Session) {
+  return save(session, true);
 }
 
 function record(session: Session, sync: boolean, pos: number, dur: number) {
@@ -173,11 +184,17 @@ export function useTrackSetup(session: Session | null) {
       timer = window.setTimeout(() => {
         if (usePlayback.getState().session?.id !== session.id) return;
         const tracks = getPlayerState().tracks;
-        const sel = chooseTracks(tracks, settingsNow(), trackMemory(session.target.metaId));
+        const sel = chooseTracks(tracks, settingsNow(), trackMemory(session.target.metaId), { anime: isAnime(session.target, session.meta) });
         if (sel.aid !== undefined) mpv.set('aid', sel.aid);
         if (sel.sid !== undefined) mpv.set('sid', sel.sid);
         chosen.current = session.id;
-        void loadAddonSubtitles(session);
+        // A new video starts at the timing offset from Settings (starting it put the offset back to 0).
+        if (timedVideo !== session.target.videoId) {
+          timedVideo = session.target.videoId;
+          mpv.set('sub-delay', subtitleDelaySeconds(settingsNow().subtitleStyle.delayMs));
+        }
+        // Once the addons have been asked, the web sources may fill in (subtitles/auto.ts).
+        void loadAddonSubtitles(session).finally(() => void autoFindSubtitles(session));
       }, 250);
     });
     return () => {
@@ -193,7 +210,7 @@ export function useTrackSetup(session: Session | null) {
   useEffect(() => {
     if (!session || chosen.current !== session.id || subtitlePickedIn === session.id) return;
     if (!tracks.some((t) => t.type === 'sub' && t.external)) return;
-    const sel = chooseTracks(tracks, settingsNow(), trackMemory(session.target.metaId));
+    const sel = chooseTracks(tracks, settingsNow(), trackMemory(session.target.metaId), { anime: isAnime(session.target, session.meta) });
     if (typeof sel.sid === 'number' && sel.sid !== getPlayerState().sid) mpv.set('sid', sel.sid);
   }, [tracks]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -322,14 +339,12 @@ export function useNextEpisode(session: Session | null): EpisodeRef | null {
   const type = session?.target.type;
   const season = session?.target.season;
   const episode = session?.target.episode;
+  const videoId = session?.target.videoId;
   // Memoised: the result feeds effect dependencies (media keys, the Up Next countdown).
   return useMemo(() => {
-    // Specials sit outside the running order: nothing follows one.
-    if (type !== 'series' || !meta || season === undefined || season === 0) return null;
-    const all = episodesOf(meta);
-    // Nor does anything follow an extra the data files in a season (library/episodes), and no
-    // extra ever comes next: after the last episode of a season it is the next season's first.
-    if (all.some((e) => e.extra && e.season === season && e.episode === episode)) return null;
-    return nextEpisode(all, { season, episode: episode ?? 0 }, new Set(), Date.now());
-  }, [meta, type, season, episode]);
+    if (type !== 'series' || !meta) return null;
+    // Nothing follows a special or an extra, and no extra ever comes next: after the last
+    // episode of a season it is the next season's first (library/continue followingEpisode).
+    return followingEpisode(episodesOf(meta), { season, episode, videoId }, Date.now());
+  }, [meta, type, season, episode, videoId]);
 }

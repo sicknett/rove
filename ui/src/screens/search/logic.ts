@@ -189,6 +189,25 @@ export function withoutKnown(items: MetaPreview[], hits: TitleHit[]): MetaPrevie
   });
 }
 
+// ---------- Who answered, and whose answers are shown ----------
+
+/**
+ * Whether what addon search catalogs found is shown. A Kids profile is kept to titles TMDB files
+ * under Family or Kids; an addon's search results carry no genres to judge them by, so with TMDB
+ * to search they are left out. Without a TMDB key they are all a search can find, and stay.
+ */
+export const addonResultsShown = (kids: boolean, hasTmdb: boolean) => !(kids && hasTmdb);
+
+/**
+ * Nobody that was asked gave an answer. Only then is an empty page "search did not load": when
+ * some answered and found nothing, nothing was found, and the one that failed is named beside it.
+ */
+export function everyoneFailed(a: { tmdbAsked: boolean; tmdbFailed: boolean; catalogs: number; catalogsFailed: number }): boolean {
+  const asked = (a.tmdbAsked ? 1 : 0) + a.catalogs;
+  const failed = (a.tmdbAsked && a.tmdbFailed ? 1 : 0) + a.catalogsFailed;
+  return asked > 0 && failed >= asked;
+}
+
 // ---------- The best match ----------
 
 export type TopHit = { kind: 'title'; hit: TitleHit } | { kind: 'person'; person: PersonHit };
@@ -288,11 +307,17 @@ export function matchOwn(query: string, own: OwnTitle[], limit = 20): OwnTitle[]
 
 export const RECENT_KEPT = 12;
 
-/** `list` with `query` put first; the same text in other capitals counts as the same search. */
+/**
+ * `list` with `query` put first; the same text in other capitals counts as the same search. When
+ * the newest search is the start of this one ("th", then "the matrix"), this one takes its place:
+ * a pause while typing is remembered as a search, and the finished text is the one worth keeping.
+ */
 export function addRecent(list: string[], query: string, kept = RECENT_KEPT): string[] {
   const q = tidy(query);
   if (!q) return list;
-  return [q, ...list.filter((r) => r.toLowerCase() !== q.toLowerCase())].slice(0, kept);
+  const low = q.toLowerCase();
+  const unfinished = list.length > 0 && low.startsWith(list[0].toLowerCase()) ? 1 : 0;
+  return [q, ...list.slice(unfinished).filter((r) => r.toLowerCase() !== low)].slice(0, kept);
 }
 
 export const removeRecent = (list: string[], query: string) => list.filter((r) => r.toLowerCase() !== query.toLowerCase());

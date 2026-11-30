@@ -6,6 +6,7 @@
 
 import { getJson, HttpError } from '../lib/http';
 import { effectiveTmdbKey } from '../state/keys';
+import { settingsNow } from '../state/settings';
 
 const API = 'https://api.themoviedb.org/3';
 export const IMG = 'https://image.tmdb.org/t/p';
@@ -25,12 +26,87 @@ function auth(key: string): { query: Record<string, string>; headers?: Record<st
   return key.startsWith('eyJ') ? { query: {}, headers: { Authorization: `Bearer ${key}` } } : { query: { api_key: key } };
 }
 
+// ---------- Language ----------
+//
+// The one place that says which language TMDB is asked in. Every request made here (`tmdb`,
+// `tmdbAsk`) carries it, and its saved answer is filed under it, so two languages never share an
+// answer. A cache kept elsewhere that holds TMDB's words (a query key, a saved list) puts
+// `tmdbLanguage()` in its key for the same reason.
+
+export const DEFAULT_TMDB_LANGUAGE = 'en-US';
+
+/** The languages offered for titles, descriptions and artwork. TMDB takes any; these are the ones it has well covered. */
+export const TMDB_LANGUAGES: { value: string; label: string }[] = [
+  { value: 'en-US', label: 'English' },
+  { value: 'en-GB', label: 'English (UK)' },
+  { value: 'ar-SA', label: 'Arabic' },
+  { value: 'zh-CN', label: 'Chinese (Simplified)' },
+  { value: 'zh-TW', label: 'Chinese (Traditional)' },
+  { value: 'cs-CZ', label: 'Czech' },
+  { value: 'da-DK', label: 'Danish' },
+  { value: 'nl-NL', label: 'Dutch' },
+  { value: 'fi-FI', label: 'Finnish' },
+  { value: 'fr-FR', label: 'French' },
+  { value: 'fr-CA', label: 'French (Canada)' },
+  { value: 'de-DE', label: 'German' },
+  { value: 'el-GR', label: 'Greek' },
+  { value: 'he-IL', label: 'Hebrew' },
+  { value: 'hi-IN', label: 'Hindi' },
+  { value: 'hu-HU', label: 'Hungarian' },
+  { value: 'id-ID', label: 'Indonesian' },
+  { value: 'it-IT', label: 'Italian' },
+  { value: 'ja-JP', label: 'Japanese' },
+  { value: 'ko-KR', label: 'Korean' },
+  { value: 'nb-NO', label: 'Norwegian' },
+  { value: 'pl-PL', label: 'Polish' },
+  { value: 'pt-BR', label: 'Portuguese (Brazil)' },
+  { value: 'pt-PT', label: 'Portuguese (Portugal)' },
+  { value: 'ro-RO', label: 'Romanian' },
+  { value: 'ru-RU', label: 'Russian' },
+  { value: 'es-ES', label: 'Spanish' },
+  { value: 'es-MX', label: 'Spanish (Latin America)' },
+  { value: 'sv-SE', label: 'Swedish' },
+  { value: 'th-TH', label: 'Thai' },
+  { value: 'tr-TR', label: 'Turkish' },
+  { value: 'uk-UA', label: 'Ukrainian' },
+  { value: 'vi-VN', label: 'Vietnamese' },
+];
+
+const LANGUAGE_TAG = /^[a-z]{2}(-[A-Z]{2})?$/;
+
+/** The language titles, descriptions and artwork are asked for in (Settings): `en-US` unless another was chosen. */
+export function tmdbLanguage(): string {
+  const chosen = settingsNow().metadata.language;
+  return typeof chosen === 'string' && LANGUAGE_TAG.test(chosen) ? chosen : DEFAULT_TMDB_LANGUAGE;
+}
+
+/** Its two letters (`de`), as TMDB marks a picture's or a video's language. */
+export const tmdbLanguageCode = (): string => tmdbLanguage().slice(0, 2);
+
+/** The same list without repeats, as TMDB's `include_*_language` wants it. */
+const languageList = (...codes: string[]) => [...new Set(codes)].join(',');
+
+/** Whose artwork is asked for: in the chosen language, then English, then without words. */
+export const imageLanguages = (): string => languageList(tmdbLanguageCode(), 'en', 'null');
+
+/** The language trailers are wanted in (Settings), as two letters. English unless another was chosen. */
+export function trailerLanguage(): string {
+  const chosen = settingsNow().appearance.trailerLanguage;
+  return typeof chosen === 'string' && /^[a-z]{2}$/.test(chosen) ? chosen : 'en';
+}
+
+/**
+ * What a cache that holds a title's details is filed under besides the title: the language of
+ * its words and the language of its trailer.
+ */
+export const tmdbDetailsLanguage = (): string => `${tmdbLanguage()}/${trailerLanguage()}`;
+
 export async function tmdb<T>(path: string, params: Record<string, string> = {}, ttlMs = 12 * 3600 * 1000): Promise<T | null> {
   const key = effectiveTmdbKey()?.trim();
   if (!key) return null;
   const { query, headers } = auth(key);
-  const url = `${API}${path}?${new URLSearchParams({ language: 'en-US', ...params, ...query })}`;
-  const cacheParams = new URLSearchParams({ language: 'en-US', ...params });
+  const url = `${API}${path}?${new URLSearchParams({ language: tmdbLanguage(), ...params, ...query })}`;
+  const cacheParams = new URLSearchParams({ language: tmdbLanguage(), ...params });
   try {
     return await getJson<T>(url, { ttlMs, cacheKey: `tmdb:${path}?${cacheParams}`, headers, timeoutMs: 15000 });
   } catch (e) {
@@ -123,7 +199,10 @@ export interface TmdbListItem {
 export async function details(kind: TmdbKind, id: number): Promise<TmdbDetails | null> {
   return tmdb<TmdbDetails>(`/${kind}/${id}`, {
     append_to_response: `images,credits,videos,recommendations,external_ids,${kind === 'movie' ? 'release_dates' : 'content_ratings'}`,
-    include_image_language: 'en,null',
+    include_image_language: imageLanguages(),
+    // Without this TMDB lists only the videos in the language of the request: a title asked for
+    // in German would come with its German trailers alone, which is often none.
+    include_video_language: languageList(trailerLanguage(), tmdbLanguageCode(), 'en', 'null'),
   });
 }
 
@@ -143,7 +222,7 @@ export async function season(tvId: number, n: number): Promise<{ episodes?: Tmdb
 }
 
 export async function images(kind: TmdbKind, id: number): Promise<{ logos?: TmdbImage[]; backdrops?: TmdbImage[] } | null> {
-  return tmdb(`/${kind}/${id}/images`, { include_image_language: 'en,null' }, 7 * 24 * 3600 * 1000);
+  return tmdb(`/${kind}/${id}/images`, { include_image_language: imageLanguages() }, 7 * 24 * 3600 * 1000);
 }
 
 /** The best English (or language-free) logo, as a PNG URL. */
@@ -159,7 +238,9 @@ export function tmdbResized(url: string | null | undefined, size: 'w342' | 'w500
 export function bestLogo(logos: TmdbImage[] | undefined, size: 'w500' | 'original' = 'w500'): string | undefined {
   if (!logos?.length) return undefined;
   const ranked = [...logos].sort((a, b) => {
-    const lang = (x: TmdbImage) => (x.iso_639_1 === 'en' ? 2 : x.iso_639_1 === null ? 1 : 0);
+    // In the chosen language first, then English, then one without words.
+    const own = tmdbLanguageCode();
+    const lang = (x: TmdbImage) => (x.iso_639_1 === own ? 3 : x.iso_639_1 === 'en' ? 2 : x.iso_639_1 === null ? 1 : 0);
     return lang(b) - lang(a) || b.vote_average - a.vote_average || b.width - a.width;
   });
   const pick = ranked.find((l) => !l.file_path.endsWith('.svg')) ?? ranked[0];
@@ -179,13 +260,27 @@ export function certification(d: TmdbDetails | null, region = 'US'): string | un
   return (fromMovie || fromTv || undefined)?.trim() || undefined;
 }
 
-export function trailerKey(d: TmdbDetails | null): string | undefined {
-  const vids = d?.videos?.results?.filter((v) => v.site === 'YouTube') ?? [];
-  const pick =
-    vids.find((v) => v.type === 'Trailer' && v.official && v.iso_639_1 === 'en') ??
-    vids.find((v) => v.type === 'Trailer') ??
-    vids.find((v) => v.type === 'Teaser');
-  return pick?.key;
+/** A video as TMDB lists it under a title. */
+export type TmdbVideo = NonNullable<NonNullable<TmdbDetails['videos']>['results']>[number];
+
+/**
+ * The trailer to play for someone who wants trailers in `language` (two letters). A trailer
+ * before a teaser; among trailers one in that language, then one in English, then any; and where
+ * that leaves a choice, the studio's own (official) before a fan's cut. Otherwise TMDB's order
+ * stands. Only what plays on YouTube counts.
+ */
+export function pickTrailer(videos: readonly TmdbVideo[] | null | undefined, language = 'en'): TmdbVideo | undefined {
+  const rank = (v: TmdbVideo) => (v.type === 'Trailer' ? 0 : 6) + (v.iso_639_1 === language ? 0 : v.iso_639_1 === 'en' ? 2 : 4) + (v.official ? 0 : 1);
+  let best: TmdbVideo | undefined;
+  for (const v of videos ?? []) {
+    if (!v || v.site !== 'YouTube' || !v.key || (v.type !== 'Trailer' && v.type !== 'Teaser')) continue;
+    if (!best || rank(v) < rank(best)) best = v;
+  }
+  return best;
+}
+
+export function trailerKey(d: TmdbDetails | null, language = trailerLanguage()): string | undefined {
+  return pickTrailer(d?.videos?.results, language)?.key;
 }
 
 /** TMDB id for any content id we see: `tmdb:` ids directly, IMDb ids through /find. */
@@ -227,8 +322,8 @@ export async function tmdbAsk<T>(path: string, params: Record<string, string>, o
   const key = effectiveTmdbKey()?.trim();
   if (!key) return null;
   const { query, headers } = auth(key);
-  const url = `${API}${path}?${new URLSearchParams({ language: 'en-US', ...params, ...query })}`;
-  const cacheParams = new URLSearchParams({ language: 'en-US', ...params });
+  const url = `${API}${path}?${new URLSearchParams({ language: tmdbLanguage(), ...params, ...query })}`;
+  const cacheParams = new URLSearchParams({ language: tmdbLanguage(), ...params });
   try {
     return await getJson<T>(url, { ttlMs: opts.ttlMs ?? 12 * 3600 * 1000, cacheKey: `tmdb:${path}?${cacheParams}`, headers, timeoutMs: 15000, signal: opts.signal });
   } catch (e) {
@@ -382,7 +477,7 @@ function asArt(kind: TmdbKind, d: ArtFields): TmdbArt {
  * no such title or there is no key; throws when TMDB could not be asked (see `tmdb`).
  */
 export async function titleArt(kind: TmdbKind, id: number, opts: { logo?: boolean } = {}): Promise<TmdbArt | null> {
-  const d = await tmdb<ArtFields>(`/${kind}/${id}`, opts.logo ? { append_to_response: 'images', include_image_language: 'en,null' } : {}, ART_TTL_MS);
+  const d = await tmdb<ArtFields>(`/${kind}/${id}`, opts.logo ? { append_to_response: 'images', include_image_language: imageLanguages() } : {}, ART_TTL_MS);
   return d ? asArt(kind, { ...d, id: d.id ?? id }) : null;
 }
 
@@ -398,4 +493,27 @@ export async function titleArtByImdb(imdbId: string, prefer: TmdbKind): Promise<
   const kind: TmdbKind | null = prefer === 'movie' ? (movie ? 'movie' : tv ? 'tv' : null) : tv ? 'tv' : movie ? 'movie' : null;
   if (!kind) return null;
   return asArt(kind, (kind === 'movie' ? movie : tv)!);
+}
+
+// ---------- For the player ----------
+
+/** A keyword TMDB's contributors tagged a title with. */
+export interface TmdbKeyword {
+  id: number;
+  name: string;
+}
+
+/**
+ * A film's keywords: one small request. Null when TMDB has no such film or there is no key;
+ * throws when TMDB could not be asked (see `tmdb`).
+ */
+export async function movieKeywords(id: number): Promise<TmdbKeyword[] | null> {
+  const r = await tmdb<{ keywords?: TmdbKeyword[] }>(`/movie/${id}/keywords`, {}, 7 * 24 * 3600 * 1000);
+  return r ? (r.keywords ?? []) : null;
+}
+
+/** TMDB's own recommendations for one title: the first page, in TMDB's order. Empty without a key. */
+export async function recommendationsFor(kind: TmdbKind, id: number): Promise<TmdbTitleHit[]> {
+  const r = await tmdb<RawPage<TmdbTitleHit>>(`/${kind}/${id}/recommendations`, { page: '1' }, 24 * 3600 * 1000);
+  return r?.results ?? [];
 }

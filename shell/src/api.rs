@@ -5,6 +5,9 @@
 //!   `{status, url, headers, body}` or `{error}`.
 //! - `GET`/`PUT /__api/store/<name>` reads and writes a JSON document in the data folder.
 //! - `GET`/`PUT /__api/secret/<name>` does the same, encrypted for this Windows user (DPAPI).
+//! - `POST`/`GET`/`DELETE /__api/cache/<name>` and `GET /__api/cache-progress/<name>` download a
+//!   large address to a file and read it back in ranges (see cache.rs).
+//! - `GET /__api/log-tail?lines=N` answers the last lines of the log as text (see report.rs).
 
 use std::collections::BTreeMap;
 use std::io::Read;
@@ -21,6 +24,7 @@ pub struct Api {
     #[cfg_attr(not(feature = "self-update"), allow(dead_code))]
     data_dir: PathBuf,
     agent: ureq::Agent,
+    cache: crate::cache::Cache,
 }
 
 #[derive(Deserialize)]
@@ -84,7 +88,7 @@ impl Api {
             .user_agent(concat!("ROVE/", env!("CARGO_PKG_VERSION")))
             .redirects(8)
             .build();
-        Self { store_dir: data_dir.join("store"), secret_dir: data_dir.join("secrets"), data_dir: data_dir.to_path_buf(), agent }
+        Self { store_dir: data_dir.join("store"), secret_dir: data_dir.join("secrets"), data_dir: data_dir.to_path_buf(), agent, cache: crate::cache::Cache::new(data_dir) }
     }
 
     /// Whether this request is for the service rather than the page's files.
@@ -96,6 +100,11 @@ impl Api {
         let path = request.uri().path();
         let method = request.method().as_str();
         let rest = &path["/__api/".len()..];
+        // --- Subtitle files kept for the player: `/__api/subtitle/<name>`, all of it in subs.rs. ---
+        if let Some(response) = crate::subs::handle(&self.data_dir, method, rest, request.body()) {
+            return response;
+        }
+        // --- end of the subtitle hook ---
         match (method, rest.split_once('/').unwrap_or((rest, ""))) {
             ("POST", ("fetch", "")) => self.fetch(request.body()),
             ("GET", ("store", name)) => self.read_doc(&self.store_dir, name, false),
@@ -104,6 +113,32 @@ impl Api {
             ("GET", ("secret", name)) => self.read_doc(&self.secret_dir, name, true),
             ("PUT", ("secret", name)) => self.write_doc(&self.secret_dir, name, request.body(), true),
             ("DELETE", ("secret", name)) => self.delete_doc(&self.secret_dir, name, true),
+            ("POST", ("cache", name)) => json_response(200, &self.cache.fetch(name, request.body())),
+            ("GET", ("cache", name)) => match self.cache.read(name, request.uri().query()) {
+                crate::cache::Range::Bytes { bytes, size } => Response::builder()
+                    .status(200)
+                    .header("Content-Type", "application/octet-stream")
+                    .header("Cache-Control", "no-store")
+                    .header("X-Size", size.to_string())
+                    .body(bytes)
+                    .unwrap(),
+                crate::cache::Range::Missing => text_response(404, "none"),
+                crate::cache::Range::BadName => text_response(400, "bad name"),
+                crate::cache::Range::Failed => text_response(500, "unreadable"),
+            },
+            ("DELETE", ("cache", name)) => {
+                if self.cache.remove(name) {
+                    text_response(204, "")
+                } else {
+                    text_response(400, "bad name")
+                }
+            }
+            ("GET", ("cache-progress", name)) => json_response(200, &self.cache.progress(name)),
+            // The end of the log, for "Copy a report" in Settings → Data (report.rs). 404: no log yet.
+            ("GET", ("log-tail", "")) => match crate::report::log_tail(&self.data_dir, request.uri().query()) {
+                Some(text) => text_response(200, &text),
+                None => text_response(404, "none"),
+            },
             #[cfg(feature = "self-update")]
             ("POST", ("update", "download")) => match serde_json::from_slice::<crate::update::Wanted>(request.body()) {
                 Ok(wanted) => match crate::update::download(&self.data_dir, &self.agent, &wanted) {

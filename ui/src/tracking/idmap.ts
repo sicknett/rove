@@ -93,6 +93,26 @@ export function flushIdMap() {
   return writer.flush();
 }
 
+/** How many titles the map knows both ids of. */
+export function idMapSize(): number {
+  return Object.keys(doc.toImdb).length;
+}
+
+/**
+ * Forgets every remembered mapping (Settings → Data). Nothing that was saved under an id moves:
+ * history stays where it is, and each title's ids are looked up again the next time they are
+ * needed. Resolves once the emptied map is on disk.
+ */
+export async function clearIdMap(): Promise<number> {
+  await loadIdMap();
+  const n = idMapSize();
+  doc = { toImdb: {}, toTmdb: {} };
+  misses.clear();
+  writer.save(doc);
+  await writer.flush();
+  return n;
+}
+
 function missed(key: string) {
   const until = misses.get(key);
   if (until === undefined) return false;

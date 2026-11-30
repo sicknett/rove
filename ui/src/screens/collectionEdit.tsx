@@ -1,5 +1,5 @@
-import { useMemo, useState } from 'react';
-import { ArrowDown, ArrowUp, FolderPlus, Pencil, Plus, Trash2, X } from 'lucide-react';
+import { useMemo, useRef, useState } from 'react';
+import { FolderPlus, Pencil, Plus, Trash2, X } from 'lucide-react';
 import { canBrowse, canOpenType, catalogNeeds, genreOptions } from '../addons/client';
 import { useAddons } from '../addons/store';
 import { folderSources, useCollections, type CollectionFolder, type CollectionSource } from '../state/collections';
@@ -14,6 +14,10 @@ import { Img } from '../ui/Img';
 import { toast } from '../ui/toast';
 import { Group, SettingRow } from './settings/parts';
 import { CONTINUE_KEY, useHomeLayout } from '../state/homeLayout';
+import './home/edit/edit.css';
+import { Grip } from './home/edit/Grip';
+import { moved } from './home/edit/reorder';
+import { glide, useDragReorder } from './home/edit/useDragReorder';
 
 export function CollectionEdit({ id, folder: openFolder }: { id: string; folder?: string }) {
   const collection = useCollections((s) => s.collections.find((c) => c.id === id));
@@ -25,6 +29,14 @@ export function CollectionEdit({ id, folder: openFolder }: { id: string; folder?
   const [title, setTitle] = useState(collection?.title ?? '');
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [creating, setCreating] = useState(false);
+  // Folders move the way Home's rows do: by the handle, its menu, or Alt and the arrow keys.
+  const folderList = useRef<HTMLDivElement>(null);
+  const drag = useDragReorder({ list: folderList, onDrop: (folderId, to) => store.moveFolder(id, folderId, to) });
+  const moveFolder = (folderId: string, to: number) => {
+    const el = () => folderList.current?.querySelector<HTMLElement>(`[data-bar="${CSS.escape(folderId)}"]`);
+    glide(folderList.current, () => store.moveFolder(id, folderId, to), () => el()?.scrollIntoView({ block: 'nearest' }));
+    el()?.querySelector<HTMLElement>('[data-act="grip"]')?.focus({ preventScroll: true });
+  };
   if (!collection) return <Empty title="This collection no longer exists" />;
   const editing = collection.folders.find((f) => f.id === openFolder);
   const rows = (collection.viewMode ?? '').toUpperCase() === 'ROWS';
@@ -45,7 +57,7 @@ export function CollectionEdit({ id, folder: openFolder }: { id: string; folder?
         <SettingRow label="Name" stacked>
           <TextField value={title} onChange={setTitle} onBlur={() => title.trim() && store.update(id, { title: title.trim() })} onKeyDown={(e) => e.key === 'Enter' && (e.target as HTMLInputElement).blur()} />
         </SettingRow>
-        <SettingRow label="Pin to the top of Home" hint="Moves this row up, just under Continue Watching. Rows can still be reordered in Settings → Home layout.">
+        <SettingRow label="Pin to the top of Home" hint="Moves this row up, just under Continue Watching. It can still be moved anywhere by editing Home.">
           <Switch
             checked={!!collection.pinToTop}
             onChange={(v) => {
@@ -93,8 +105,10 @@ export function CollectionEdit({ id, folder: openFolder }: { id: string; folder?
             Add folder
           </Button>
         </div>
+        <div ref={folderList} className="folder-list">
         {collection.folders.map((f, i) => (
-          <div key={f.id} className="folder-row">
+          <div key={f.id} className="folder-row" data-bar={f.id}>
+            <Grip name={f.title} index={i} count={collection.folders.length} onGrab={(e) => drag.onPointerDown(e, f.id)} onMove={(to) => moveFolder(f.id, to)} />
             <Img src={f.coverImageUrl ?? undefined} alt="" className="folder-row__img" fallback={<span className="folder-row__mono">{f.coverEmoji ?? f.title[0]}</span>} />
             <div className="folder-row__text">
               <span className="folder-row__title">{f.title}</span>
@@ -106,12 +120,6 @@ export function CollectionEdit({ id, folder: openFolder }: { id: string; folder?
             <div className="folder-row__actions">
               <IconButton label="Edit folder" size="sm" onClick={() => replace({ name: 'collection-edit', id, folder: f.id })}>
                 <Pencil size={15} />
-              </IconButton>
-              <IconButton label="Move up" size="sm" disabled={i === 0} onClick={() => store.moveFolder(id, f.id, i - 1)}>
-                <ArrowUp size={16} />
-              </IconButton>
-              <IconButton label="Move down" size="sm" disabled={i === collection.folders.length - 1} onClick={() => store.moveFolder(id, f.id, i + 1)}>
-                <ArrowDown size={16} />
               </IconButton>
               <IconButton
                 label="Remove folder"
@@ -126,6 +134,7 @@ export function CollectionEdit({ id, folder: openFolder }: { id: string; folder?
             </div>
           </div>
         ))}
+        </div>
       </Group>
 
       <Group title="Danger zone">
@@ -196,6 +205,16 @@ function FolderEditor({ collectionId, folder, onClose }: { collectionId: string;
     const saved = folder && store.saved.find((c) => c.id === collectionId)?.folders.find((f) => f.id === folder.id);
     return folder ? folderSources(saved ?? folder) : [];
   });
+  // A source keeps one identity while the dialog is open, wherever it is moved to in the list.
+  const ids = useRef(new WeakMap<CollectionSource, string>());
+  const nextId = useRef(0);
+  const idOf = (source: CollectionSource) => {
+    if (!ids.current.has(source)) ids.current.set(source, `s${nextId.current++}`);
+    return ids.current.get(source)!;
+  };
+  const sourceList = useRef<HTMLUListElement>(null);
+  /** The source whose name is being typed. */
+  const [naming, setNaming] = useState<string | null>(null);
   const [adding, setAdding] = useState<'addon' | 'tmdb' | ListProviderId | null>(null);
 
   const catalogs = useMemo(
@@ -231,11 +250,20 @@ function FolderEditor({ collectionId, folder, onClose }: { collectionId: string;
     onClose();
   };
 
+  const sourceDrag = useDragReorder({ list: sourceList, onDrop: (key, to) => setSources((now) => moved(now, now.findIndex((x) => idOf(x) === key), to)) });
   const move = (i: number, to: number) => {
-    const list = [...sources];
-    const [x] = list.splice(i, 1);
-    list.splice(to, 0, x);
-    setSources(list);
+    const key = idOf(sources[i]);
+    glide(sourceList.current, () => setSources((now) => moved(now, i, to)));
+    sourceList.current?.querySelector<HTMLElement>(`[data-bar="${key}"] [data-act="grip"]`)?.focus({ preventScroll: true });
+  };
+  /** The name a source goes by as a tab or a row of the folder's page. Emptied, it is the source's own name again. */
+  const rename = (source: CollectionSource, name: string) => {
+    const typed = name.trim();
+    const { title: _old, ...rest } = source;
+    const next: CollectionSource = typed ? { ...rest, title: typed } : rest;
+    ids.current.set(next, idOf(source));
+    setSources((now) => now.map((x) => (x === source ? next : x)));
+    setNaming(null);
   };
 
   return (
@@ -286,23 +314,40 @@ function FolderEditor({ collectionId, folder, onClose }: { collectionId: string;
         <div>
           <span className="field__label">Sources · {sources.length}</span>
           {sources.length === 0 && <p className="s-empty">No sources yet. Add a catalog from your addons, a TMDB source, or a list from Trakt, MDBList or a media server.</p>}
-          <ul className="source-list">
+          {sources.length > 1 && <p className="field__hint source-list__hint">The first source is the folder's first tab or row. Drag to reorder; the pencil gives a source the name its tab or row goes by.</p>}
+          <ul className="source-list" ref={sourceList}>
             {sources.map((s, i) => {
               const why = sourceBlocker(s);
+              const sid = idOf(s);
               return (
-                <li key={`${sourceKey(s)}-${i}`} className="source-list__item">
+                <li key={sid} className="source-list__item" data-bar={sid}>
+                  <Grip name={sourceLabel(s)} index={i} count={sources.length} onGrab={(e) => sourceDrag.onPointerDown(e, sid)} onMove={(to) => move(i, to)} />
                   <span className="source-list__text">
-                    <span>{sourceLabel(s)}</span>
+                    {naming === sid ? (
+                      <input
+                        className="hrow__name"
+                        autoFocus
+                        defaultValue={s.title ?? ''}
+                        placeholder={sourceLabel({ ...s, title: undefined })}
+                        maxLength={80}
+                        spellCheck={false}
+                        aria-label={`Name for ${sourceLabel(s)}`}
+                        onBlur={(e) => rename(s, e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') (e.preventDefault(), rename(s, (e.target as HTMLInputElement).value));
+                          if (e.key === 'Escape') (e.preventDefault(), e.stopPropagation(), setNaming(null));
+                        }}
+                      />
+                    ) : (
+                      <span>{sourceLabel(s)}</span>
+                    )}
                     <span className="source-list__kind">
                       {sourceOrigin(s)}
                       {why && <span className="source-list__blocked"> · {blockerMessage(why).title}</span>}
                     </span>
                   </span>
-                  <IconButton label="Move up" size="sm" disabled={i === 0} onClick={() => move(i, i - 1)}>
-                    <ArrowUp size={15} />
-                  </IconButton>
-                  <IconButton label="Move down" size="sm" disabled={i === sources.length - 1} onClick={() => move(i, i + 1)}>
-                    <ArrowDown size={15} />
+                  <IconButton label="Name this source" size="sm" onClick={() => setNaming(sid)}>
+                    <Pencil size={14} />
                   </IconButton>
                   <IconButton label="Remove source" size="sm" onClick={() => setSources(sources.filter((_, j) => j !== i))}>
                     <X size={15} />

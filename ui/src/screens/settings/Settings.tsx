@@ -2,7 +2,7 @@
 // and under each heading what is in effect right now.
 
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
-import { Captions, CircleUser, Database, Info, LayoutGrid, Palette, PlayCircle, Puzzle, RotateCcw, Search, Server, Users, Volume2, X, type LucideIcon } from 'lucide-react';
+import { Captions, CircleUser, Database, Info, LayoutGrid, Palette, PlayCircle, Puzzle, RotateCcw, Search, Server, Tags, Users, Volume2, X, type LucideIcon } from 'lucide-react';
 import { useNav, useScreen } from '../../nav/router';
 import { useHomeLayout } from '../../state/homeLayout';
 import { useProfiles } from '../../state/profiles';
@@ -18,6 +18,7 @@ import { entryOf, resolveSection, SECTION_GROUPS, sectionInfo, sectionPaths, typ
 import { DataSection } from './data';
 import { count } from './format';
 import { HomeSection } from './home';
+import { MetadataSection } from './metadata';
 import { SettingsNavContext, type FocusTarget } from './parts';
 import { PlaybackSection } from './playback';
 import { ProfilesSection } from './profiles';
@@ -26,16 +27,33 @@ import { searchSettings, type SearchResult } from './search';
 import { ServersSection } from './servers';
 import { useSectionStatuses, type SectionStatus } from './status';
 import { SubtitlesSection } from './subtitles';
+import { LiveTvSection } from './livetv';
+import { Tv } from 'lucide-react';
+import { SlidersHorizontal } from 'lucide-react';
+import { GeneralSection } from './general';
+import { HomeRowOptions } from './homeRows';
 
 const PAGES: Record<SectionId, { icon: LucideIcon; render: () => React.ReactNode }> = {
   playback: { icon: PlayCircle, render: () => <PlaybackSection /> },
   languages: { icon: Captions, render: () => <SubtitlesSection /> },
   audio: { icon: Volume2, render: () => <AudioSection /> },
-  home: { icon: LayoutGrid, render: () => <HomeSection /> },
+  // The rows that come from what the profile watches have their own groups (homeRows.tsx), above the banner's.
+  home: {
+    icon: LayoutGrid,
+    render: () => (
+      <>
+        <HomeRowOptions />
+        <HomeSection />
+      </>
+    ),
+  },
   appearance: { icon: Palette, render: () => <AppearanceSection /> },
+  general: { icon: SlidersHorizontal, render: () => <GeneralSection /> },
   addons: { icon: Puzzle, render: () => <AddonsSection /> },
   servers: { icon: Server, render: () => <ServersSection /> },
+  livetv: { icon: Tv, render: () => <LiveTvSection /> },
   accounts: { icon: CircleUser, render: () => <AccountsSection /> },
+  metadata: { icon: Tags, render: () => <MetadataSection /> },
   profiles: { icon: Users, render: () => <ProfilesSection /> },
   data: { icon: Database, render: () => <DataSection /> },
   about: { icon: Info, render: () => <AboutSection /> },
@@ -49,7 +67,7 @@ export function Settings({ section }: { section?: string }) {
   const { active } = useScreen();
   const resolved = resolveSection(section);
   const current = sectionInfo(resolved.section);
-  const statuses = useSectionStatuses();
+  const statuses = useSectionStatuses(active);
   const [query, setQuery] = useState('');
   const [target, setTarget] = useState<FocusTarget | null>(null);
   const results = useMemo(() => searchSettings(query), [query]);

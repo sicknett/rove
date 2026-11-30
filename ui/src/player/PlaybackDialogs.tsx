@@ -1,7 +1,7 @@
-import { Play, RotateCcw, X } from 'lucide-react';
+import { Play, RotateCcw } from 'lucide-react';
 import { Button, Dialog } from '../ui/controls';
-import { Img } from '../ui/Img';
 import { formatTime } from '../format';
+import { LoadingScreen, useLoadingScreen } from './LoadingScreen';
 import { cancelFinding, resumeChoice, usePlayback } from './session';
 
 /** "Resume or start over?" when the setting asks. */
@@ -27,32 +27,14 @@ export function ResumeDialog() {
 }
 
 /**
- * Full-screen "finding a source" state, until one starts or the picker opens. Not while something
- * plays (the next episode, a fresh link): it would cover the video, so the player shows it instead.
+ * The full-screen loading screen while sources are found, until a stream starts or the picker
+ * opens. Once a stream has been chosen the player draws the same screen itself (it has to sit
+ * under the player's controls), so this one steps aside as soon as there is a session. It also
+ * waits a moment before it shows (loading.ts), so sources answered from memory never flash it.
  */
 export function FindingOverlay() {
-  const finding = usePlayback((s) => s.finding);
+  const { status, visible } = useLoadingScreen();
   const playing = usePlayback((s) => !!s.session);
-  if (!finding || playing) return null;
-  return (
-    <div className="finding" role="status" aria-live="polite">
-      <Img src={finding.background ?? finding.poster} alt="" className="finding__bg" loading="eager" />
-      <div className="finding__shade" />
-      <div className="finding__content">
-        {finding.logo ? <Img src={finding.logo} alt={finding.name} className="finding__logo" fallback={<h2 className="finding__title">{finding.name}</h2>} /> : <h2 className="finding__title">{finding.name}</h2>}
-        {finding.season !== undefined && (
-          <p className="finding__ep">
-            S{finding.season} E{finding.episode}
-            {finding.episodeTitle ? ` · ${finding.episodeTitle}` : ''}
-          </p>
-        )}
-        <div className="finding__status">
-          <span className="spinner" /> Finding the best source…
-        </div>
-        <Button variant="ghost" icon={<X size={16} />} onClick={cancelFinding}>
-          Cancel
-        </Button>
-      </div>
-    </div>
-  );
+  if (!status || !visible || playing) return null;
+  return <LoadingScreen status={status} onCancel={cancelFinding} />;
 }

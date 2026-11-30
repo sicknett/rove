@@ -7,10 +7,11 @@ import { listRowKey, useCollections, type CollectionSource } from '../state/coll
 import { useHomeLayout } from '../state/homeLayout';
 import { Button, Empty } from '../ui/controls';
 import { BlockerAction, loadFailure } from './ListRow';
+import { useServerTitles } from '../servers/library';
 
 function ListGrid({ source }: { source: CollectionSource }) {
   const q = useSourceItems(source);
-  const items = flatItems(q.data?.pages);
+  const items = useServerTitles(flatItems(q.data?.pages));
   const blocker = sourceBlocker(source);
   if (blocker) {
     const why = blockerMessage(blocker);

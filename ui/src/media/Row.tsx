@@ -1,7 +1,9 @@
-import { createContext, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createContext, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight, MoreHorizontal } from 'lucide-react';
 import { Skeleton, type MenuItem } from '../ui/controls';
 import { openContextMenu, useContextMenu } from '../ui/contextmenu';
+import { useScreen } from '../nav/router';
+import { useSettings } from '../state/settings';
 import { useDragScroll } from './dragScroll';
 import { EASE_OUT, EXPAND_MS, revealShift } from './preview';
 
@@ -76,6 +78,8 @@ interface RowProps {
 export function Row({ title, action, children, shape = 'poster', loading, onNearEnd, className = '', menu }: RowProps) {
   const scroller = useRef<HTMLDivElement>(null);
   const [edges, setEdges] = useState({ start: true, end: false });
+  // Posters with neither a name nor a year under them have no caption: the placeholders have none either, so the row does not change height when its cards arrive.
+  const captioned = useSettings((s) => shape !== 'poster' || s.settings.appearance.showTitles || s.settings.appearance.showYear);
 
   const update = useCallback(() => {
     const el = scroller.current;
@@ -94,6 +98,33 @@ export function Row({ title, action, children, shape = 'poster', loading, onNear
     ro.observe(el);
     return () => ro.disconnect();
   }, [update, children]);
+
+  // Scroll snapping keeps hold of the card a row is snapped to. When cards are put in before it
+  // or change order (a row's list refreshed, a title just watched moving to the front of Continue
+  // Watching), the browser scrolls the row to follow that card, and the row is left showing its
+  // middle. A row that was resting at its start stays at its start.
+  // (Where it was is read while the row is drawn, before its cards change: by the time the change
+  // is in the page the browser has already moved it. Not while the screen is out of sight: a
+  // hidden row reads as unscrolled whatever it will come back as.)
+  const busy = useRef(false);
+  const wasAtStart = useRef(true);
+  if (scroller.current && scroller.current.offsetParent !== null) wasAtStart.current = scroller.current.scrollLeft < 8;
+  useLayoutEffect(() => {
+    const el = scroller.current;
+    if (el && wasAtStart.current && !busy.current && el.scrollLeft !== 0 && !el.classList.contains('is-dragging')) el.scrollLeft = 0;
+  }, [children]);
+
+  // A card that had moved the row was still open when the screen went out of sight (its picture
+  // was clicked, or Play or Details pressed). A hidden row cannot be scrolled, so it is put back
+  // where it was when the screen is on show again.
+  const { active } = useScreen();
+  const putBack = useRef<number | null>(null);
+  useLayoutEffect(() => {
+    const el = scroller.current;
+    if (!active || !el || putBack.current === null) return;
+    el.scrollLeft = putBack.current;
+    putBack.current = null;
+  }, [active]);
 
   // A card of this row is open as a preview, or closing again.
   const [preview, setPreview] = useState<'open' | 'closing' | null>(null);
@@ -119,6 +150,7 @@ export function Row({ title, action, children, shape = 'poster', loading, onNear
       expand(card, width, pointerX) {
         const el = scroller.current;
         if (!el) return;
+        busy.current = true;
         setPreview('open');
         // The row's own child the card is in: a Top 10 card sits in a wrapper with its numeral.
         let unit = card;
@@ -140,9 +172,14 @@ export function Row({ title, action, children, shape = 'poster', loading, onNear
       settle(state) {
         const el = scroller.current;
         const moved = away.current;
-        if (state === 'closed') away.current = null;
+        if (state === 'closed') {
+          away.current = null;
+          busy.current = false;
+        }
         setPreview(state === 'closing' ? 'closing' : null);
         if (state !== 'closing' || !el || !moved) return;
+        // Out of sight (the screen behind another, or under the player): put back on return.
+        if (el.offsetParent === null) return void (putBack.current = moved.home);
         // The row goes back to where it was as the card closes, so it rests where it did before
         // (and where snapping, off meanwhile, will leave it). Not if it has been scrolled since.
         const ours = glide.current !== undefined || Math.abs(el.scrollLeft - moved.at) < 2;
@@ -201,7 +238,7 @@ export function Row({ title, action, children, shape = 'poster', loading, onNear
             Array.from({ length: 8 }, (_, i) => (
               <div key={`sk${i}`} className={`card card--${shape}`}>
                 <Skeleton className="card__frame card__frame--skeleton" />
-                <Skeleton className="card__caption-skeleton" />
+                {captioned && <Skeleton className="card__caption-skeleton" />}
               </div>
             ))}
         </div>

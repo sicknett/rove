@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useState } from 'react';
+import { Fragment, useEffect, useMemo, useState } from 'react';
 import { Copy, ExternalLink, Play, Zap, AlertTriangle, Loader2, Server } from 'lucide-react';
 import { isServerStream } from '../servers';
 import type { SourcedStream } from '../addons/types';
 import { badges, isPlayable } from '../sources/select';
+import { setAside, type SetAside } from '../sources/quality';
 import { chooseStream, closePicker, usePlayback } from './session';
 import { Button, Sheet, Empty } from '../ui/controls';
 import { navigate } from '../nav/router';
@@ -18,6 +19,7 @@ export function SourcesSheet() {
   const [res, setRes] = useState<string>('all');
   const [addon, setAddon] = useState<string>('all');
   const externalPlayer = useSettings((s) => s.settings.sources.externalPlayer);
+  const prefs = useSettings((s) => s.settings.sources);
 
   // A filter belongs to the video it was set for: the next title may not have that resolution or addon.
   const videoId = picker?.target.videoId;
@@ -28,7 +30,13 @@ export function SourcesSheet() {
 
   const streams = picker?.streams ?? [];
   const playable = useMemo(() => streams.filter(isPlayable), [streams]);
-  const withBadges = useMemo(() => playable.map((s) => ({ s, b: badges(s) })), [playable]);
+  // `aside`: a quality preference keeps this source from being picked for you (it says why on
+  // its row, and it can still be chosen by hand). The list already has these below the rest
+  // (sources/order.ts); sorting again here keeps that true whatever list it was handed.
+  const withBadges = useMemo(() => {
+    const rows = playable.map((s) => ({ s, b: badges(s), aside: setAside(s, prefs) }));
+    return [...rows.filter((r) => !r.aside), ...rows.filter((r) => r.aside)];
+  }, [playable, prefs]);
   const resolutions = RES_ORDER.filter((r) => withBadges.some((x) => x.b.resolution === r));
   const addons = [...new Set(playable.map((s) => s.addonName))];
   // A filter whose chip is not on screen (the list changed under it) must not hide everything.
@@ -108,15 +116,26 @@ export function SourcesSheet() {
       )}
 
       <ul className="sources__list">
-        {shown.map(({ s, b }, i) => (
-          <SourceRow key={`${s.addonId}-${s.rank}-${i}`} s={s} b={b} externalPlayer={externalPlayer} />
+        {shown.map(({ s, b, aside }, i) => (
+          <Fragment key={`${s.addonId}-${s.rank}-${i}`}>
+            {aside && !shown[i - 1]?.aside && <li className="sources__aside-head">Set aside by your picture-quality settings</li>}
+            <SourceRow s={s} b={b} aside={aside} externalPlayer={externalPlayer} />
+          </Fragment>
         ))}
       </ul>
+      {prefs.customOrder && prefs.perProviderLimit > 0 && shown.length > 0 && picker.pending === 0 && (
+        <p className="sources__note">
+          In your own order, with at most {prefs.perProviderLimit} from each provider.{' '}
+          <button className="s-link" onClick={() => (closePicker(), navigate({ name: 'settings', section: 'playback' }))}>
+            Change in Settings
+          </button>
+        </p>
+      )}
     </Sheet>
   );
 }
 
-function SourceRow({ s, b, externalPlayer }: { s: SourcedStream; b: ReturnType<typeof badges>; externalPlayer: string }) {
+function SourceRow({ s, b, aside, externalPlayer }: { s: SourcedStream; b: ReturnType<typeof badges>; aside: SetAside | null; externalPlayer: string }) {
   const lines = (s.description ?? s.title ?? '').split('\n').filter((l) => l.trim());
   const name = (s.name ?? s.addonName).split('\n');
   const copy = async () => {
@@ -134,7 +153,7 @@ function SourceRow({ s, b, externalPlayer }: { s: SourcedStream; b: ReturnType<t
     send({ t: 'open-external-player', url: s.url!, player: externalPlayer });
   };
   return (
-    <li className="source">
+    <li className={`source${aside ? ' source--aside' : ''}`}>
       <button className="source__main" onClick={() => chooseStream(s)}>
         <span className="source__name">
           {name.map((n, i) => (
@@ -168,6 +187,7 @@ function SourceRow({ s, b, externalPlayer }: { s: SourcedStream; b: ReturnType<t
               ))}
             </span>
           )}
+          {aside && <span className="source__aside">{aside.text}. Not picked for you, but you can still play it.</span>}
         </span>
         <span className="source__play" aria-hidden>
           <Play size={16} fill="currentColor" strokeWidth={0} />

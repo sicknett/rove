@@ -89,6 +89,8 @@ export async function fetchTmdbSource(source: CollectionSource, page = 1): Promi
       const r = await tmdb<{ results?: TmdbListItem[] }>(`/discover/${kind}`, { [crew ? 'with_crew' : 'with_cast']: String(id), page: String(page), sort_by: sort ?? 'popularity.desc' });
       return map(r?.results);
     }
+    case 'CHART':
+      return fetchTmdbChart(source, page);
     case 'DISCOVER':
     default: {
       const params: Record<string, string> = { page: String(page), sort_by: sort ?? 'popularity.desc' };
@@ -102,6 +104,37 @@ export async function fetchTmdbSource(source: CollectionSource, page = 1): Promi
       return map(r?.results);
     }
   }
+}
+
+/** TMDB's own running lists a source can name in `filters.chart`, and which kinds each exists for. */
+const CHART_KINDS: Record<string, ('movie' | 'tv')[]> = {
+  trending_week: ['movie', 'tv'],
+  trending_day: ['movie', 'tv'],
+  popular: ['movie', 'tv'],
+  top_rated: ['movie', 'tv'],
+  now_playing: ['movie'],
+  airing_today: ['tv'],
+};
+
+/** Where TMDB keeps a chart, or null for a chart it does not have for that kind. */
+export function tmdbChartPath(chart: string, kind: 'movie' | 'tv'): string | null {
+  if (!CHART_KINDS[chart]?.includes(kind)) return null;
+  return chart.startsWith('trending_') ? `/trending/${kind}/${chart.slice('trending_'.length)}` : `/${kind}/${chart}`;
+}
+
+/**
+ * One page (1-based) of a chart source: `{ provider: 'tmdb', tmdbSourceType: 'CHART', mediaType,
+ * filters: { chart } }`, where `chart` is one of trending_week, trending_day, popular, top_rated,
+ * now_playing (films) or airing_today (shows). These change through the day, so an answer is
+ * kept for three hours, not twelve.
+ */
+export async function fetchTmdbChart(source: CollectionSource, page = 1): Promise<MetaPreview[]> {
+  const media = (source.mediaType ?? '').toLowerCase();
+  const kind: 'movie' | 'tv' = media === 'tv' || media === 'series' ? 'tv' : 'movie';
+  const path = tmdbChartPath(String(source.filters?.chart ?? ''), kind);
+  if (!path) return [];
+  const r = await tmdb<{ results?: TmdbListItem[] }>(path, { page: String(page) }, 3 * 3600 * 1000);
+  return (r?.results ?? []).map((i) => preview(i, kind)).filter((x): x is MetaPreview => !!x);
 }
 
 /**

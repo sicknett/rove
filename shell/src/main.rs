@@ -4,12 +4,18 @@
 //! draws everything else on top of it. The page drives mpv through a small JSON bridge.
 
 mod api;
+mod cache;
 mod update;
 mod dpapi;
 mod logging;
 mod media;
 mod mpv;
+// Windows notifications for the page ({t:"notify"}); everything about them is in notify.rs.
+mod notify;
 mod platform;
+// The end of the log for "Copy a report" (GET /__api/log-tail, wired in api.rs).
+mod report;
+mod subs;
 mod web;
 
 use std::path::PathBuf;
@@ -44,6 +50,10 @@ enum UserEvent {
     NowPlaying(media::NowPlaying),
     /// Self-test: logs the window, video and page sizes under a label.
     Probe(&'static str),
+    /// notify.rs: show a Windows notification the page asked for.
+    Notify(notify::Notice),
+    /// notify.rs: a notification was clicked; bring the window forward and tell the page what it was about.
+    NotifyOpened(Option<String>),
 }
 
 #[derive(Deserialize, Debug, Clone, Copy)]
@@ -78,6 +88,10 @@ enum Inbound {
     Log { message: String },
     /// Close, run the update that was downloaded and checked, and open again.
     InstallUpdate,
+    /// Read a few of mpv's properties once (`READABLE`); answered with `{t:"values", v}`.
+    Query { names: Vec<String> },
+    /// notify.rs: show a Windows notification; a click is answered with `{t:"notification", about}`.
+    Notify(notify::Notice),
 }
 
 const SETTABLE: &[&str] = &[
@@ -106,6 +120,8 @@ const SETTABLE: &[&str] = &[
     "sub-margin-y",
     "sub-ass-override",
     "sub-border-style",
+    // Softens the subtitle outline and shadow (the "soft shadow" background).
+    "sub-blur",
     "loop-file",
     "hwdec",
     "force-media-title",
@@ -124,6 +140,24 @@ const SETTABLE: &[&str] = &[
     "audio-spdif",
     "audio-exclusive",
     "af",
+    // Live TV: how much is buffered before a channel starts or carries on, and deinterlacing
+    // for broadcast pictures. The live player puts all three back when it is left.
+    "cache-pause-wait",
+    "cache-pause-initial",
+    "deinterlace",
+];
+
+/// What the page may read once with `query` (not followed like `mpv::OBSERVED`: these change with
+/// every frame, and only the live player's read-out wants them, once a second while it is shown).
+const READABLE: &[&str] = &[
+    "estimated-vf-fps",
+    "container-fps",
+    "frame-drop-count",
+    "decoder-frame-drop-count",
+    "demuxer-cache-duration",
+    "video-bitrate",
+    "seekable",
+    "partially-seekable",
 ];
 
 /** Audio filters the page may choose: off, or loudness levelling. */
@@ -540,6 +574,17 @@ fn handle(message: Inbound, mpv: &mpv::Mpv, user_off: &mpv::AudioRecoveryHandle,
             send(UserEvent::Emit(message));
         }
         Inbound::Log { message } => log::info!("page: {}", message.chars().take(500).collect::<String>()),
+        // notify.rs: shown from the window's thread, which can also bring the window forward on a click.
+        Inbound::Notify(notice) => send(UserEvent::Notify(notice)),
+        Inbound::Query { names } => {
+            let mut values = serde_json::Map::new();
+            for name in names.iter().filter(|n| READABLE.contains(&n.as_str())).take(READABLE.len()) {
+                if let Some(v) = mpv.get_string(name) {
+                    values.insert(name.clone(), Value::String(v));
+                }
+            }
+            send(UserEvent::Emit(json!({ "t": "values", "v": values })));
+        }
     }
 }
 
@@ -698,6 +743,8 @@ fn main() {
     let mut closing_deadline: Option<std::time::Instant> = None;
     let mut edge_resize: Option<EdgeResize> = None;
     let mut play_on_ready = args.play.clone();
+    // notify.rs: how a click on a notification gets back to this thread.
+    let notify_proxy = proxy.clone();
     event_loop.run(move |event, _, control_flow| {
         *control_flow = match closing_deadline {
             Some(at) if std::time::Instant::now() >= at => ControlFlow::Exit,
@@ -764,6 +811,20 @@ fn main() {
             Event::UserEvent(UserEvent::Emit(message)) => {
                 let script = format!("window.__roveReceive({message})");
                 let _ = webview.evaluate_script(&script);
+            }
+            // notify.rs: a notification the page asked for, and a click on one.
+            Event::UserEvent(UserEvent::Notify(notice)) => {
+                let on_click = notify_proxy.clone();
+                if let Err(e) = notify::show(&notice, move |about| {
+                    let _ = on_click.send_event(UserEvent::NotifyOpened(about));
+                }) {
+                    log::warn!("{e}");
+                }
+            }
+            Event::UserEvent(UserEvent::NotifyOpened(about)) => {
+                window.set_minimized(false);
+                window.set_focus();
+                let _ = webview.evaluate_script(&format!("window.__roveReceive({})", json!({ "t": "notification", "about": about })));
             }
             Event::UserEvent(UserEvent::Window(action)) => match action {
                 WindowAction::Minimize => window.set_minimized(true),
@@ -901,4 +962,38 @@ fn main() {
             }
         }
     });
+}
+
+#[cfg(test)]
+mod live_tv_tests {
+    use super::*;
+
+    fn args(list: &[&str]) -> Vec<String> {
+        list.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn a_channel_loads_only_from_a_web_address() {
+        assert!(allowed_command(&args(&["loadfile", "http://tv.example:8080/live/u/p/12.ts", "replace"])));
+        assert!(allowed_command(&args(&["loadfile", "https://tv.example/hls/12/index.m3u8?token=a,b", "replace"])));
+        for url in [r"C:\Windows\win.ini", "file:///C:/x.ts", "av://lavfi:testsrc", "edl://x", "memory://x", "udp://239.0.0.1:1234", "rtp://239.0.0.1:1234"] {
+            assert!(!allowed_command(&args(&["loadfile", url, "replace"])), "{url}");
+        }
+        // No per-file options but a start position, so a playlist cannot pass any.
+        assert!(!allowed_command(&args(&["loadfile", "http://tv.example/1.ts", "replace", "-1", "stream-lavf-o=protocol_whitelist=file"])));
+    }
+
+    #[test]
+    fn the_live_player_sets_and_reads_only_what_is_listed() {
+        for name in ["cache-pause-wait", "cache-pause-initial", "deinterlace", "user-agent", "referrer", "http-header-fields"] {
+            assert!(SETTABLE.contains(&name), "{name}");
+        }
+        for name in ["stream-lavf-o", "script-opts", "include", "log-file", "screenshot-directory", "stream-record", "dump-stream", "input-ipc-server"] {
+            assert!(!SETTABLE.contains(&name), "{name}");
+        }
+        // Nothing readable says where anything is on this PC.
+        for name in ["path", "filename", "stream-open-filename", "working-directory", "playlist", "options/log-file"] {
+            assert!(!READABLE.contains(&name), "{name}");
+        }
+    }
 }

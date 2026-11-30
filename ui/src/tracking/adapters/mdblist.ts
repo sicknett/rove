@@ -4,7 +4,7 @@
 import { watchKey } from '../../addons/ids';
 import type { ProgressEntry, WatchedEntry } from '../../state/history';
 import { idsFor, metaIdFromIds, SCROBBLE_CAP_PERCENT, timeOf, tmdbFromIds, trackerFetch } from '../http';
-import { TrackerError, type PullResult, type TitleRef, type TrackerAccount, type TrackerAdapter, type WatchlistEntry } from '../types';
+import { TrackerError, type DroppedEntry, type PullResult, type TitleRef, type TrackerAccount, type TrackerAdapter, type WatchlistEntry } from '../types';
 
 const API = 'https://api.mdblist.com';
 type Ids = Record<string, unknown>;
@@ -43,38 +43,134 @@ function watchedBody(t: { metaId: string; type: 'movie' | 'series'; season?: num
   return { shows: [{ ids, seasons: [{ number: t.season ?? 1, episodes: [{ number: t.episode ?? 1, ...(watched_at ? { watched_at } : {}) }] }] }] };
 }
 
+/**
+ * Clears a paused position: by its id when the last pull gave one, else by naming the title, which
+ * MDBList also takes (a position sent during this run has no id here yet, and left there it
+ * would come back with the next pull). False when the title cannot be named. A refusal (nothing
+ * paused for it any more) counts as cleared; a request that did not get through is thrown.
+ */
+async function clearPlayback(account: TrackerAccount, key: string, t: { metaId: string; type: 'movie' | 'series'; season?: number; episode?: number; tmdbId?: number }): Promise<boolean> {
+  const pid = playbackIds.get(key);
+  const named = t.type === 'series' && (t.season === undefined || t.episode === undefined) ? null : scrobbleBody(t);
+  const body = pid ? { id: pid } : named;
+  if (!body) return false;
+  await call(account, 'POST', '/scrobble/clear', body).catch((e) => {
+    if (!(e instanceof TrackerError && e.kind === 'rejected')) throw e;
+  });
+  playbackIds.delete(key);
+  return true;
+}
+
 interface WatchedPage {
-  movies?: { last_watched_at?: string; movie?: { ids?: Ids } }[];
-  episodes?: { last_watched_at?: string; watched_at?: string; episode?: { season?: number; number?: number; season_number?: number; episode_number?: number; ids?: Ids }; show?: { ids?: Ids } }[];
-  pagination?: { has_more?: boolean };
+  movies?: { last_watched_at?: string | null; movie?: { ids?: Ids } }[];
+  /** Whole shows and whole seasons marked at once; their episodes are listed under `episodes` as well. */
+  shows?: unknown[];
+  seasons?: unknown[];
+  episodes?: { last_watched_at?: string | null; watched_at?: string | null; episode?: { season?: number; number?: number; season_number?: number; episode_number?: number; ids?: Ids }; show?: { ids?: Ids } }[];
+  pagination?: { has_more?: boolean; limit?: number };
+}
+
+/** Rows asked for per page of watched history (MDBList's most). */
+const WATCHED_PAGE = 5000;
+
+const WATCHLIST_LIMIT = 1000;
+
+/**
+ * The account's watchlist. Null when it could not be read; `complete` is false when it may be
+ * cut off (as long as the limit, or MDBList says there is more: it may give fewer per page than
+ * asked for), so nothing is removed locally on its word. Also read on its own, with the key
+ * saved for lists, when the watchlist is kept on MDBList while another service is the tracker.
+ */
+export async function mdblistWatchlist(account: TrackerAccount): Promise<{ items: WatchlistEntry[]; complete: boolean } | null> {
+  const wl = await call<unknown>(account, 'GET', `/watchlist/items?limit=${WATCHLIST_LIMIT}&unified=true`).catch((e) => {
+    // A key that is no longer accepted has to surface; anything else is "not read this time".
+    if (e instanceof TrackerError && e.kind === 'unauthorized') throw e;
+    return null;
+  });
+  if (!wl || !wl.data || typeof wl.data !== 'object') return null;
+  // One list, a list under `items`, or movies and shows apart: the reference leaves the unified shape open.
+  const unified = !Array.isArray(wl.data) ? (wl.data as { items?: unknown }).items : undefined;
+  const raws = Array.isArray(wl.data) ? wl.data : Array.isArray(unified) ? unified : [...((wl.data as { movies?: unknown[] })?.movies ?? []), ...((wl.data as { shows?: unknown[] })?.shows ?? [])];
+  const more = !Array.isArray(wl.data) && (wl.data as { pagination?: { has_more?: boolean } }).pagination?.has_more === true;
+  const items: WatchlistEntry[] = [];
+  for (const raw of raws as { mediatype?: string; type?: string; title?: string; release_year?: number; ids?: Ids; imdb_id?: string; tmdb_id?: number; id?: number }[]) {
+    const ids = raw.ids ?? { imdb: raw.imdb_id, tmdb: raw.tmdb_id ?? raw.id };
+    const metaId = metaIdFromIds(ids);
+    if (!metaId) continue;
+    const kind = (raw.mediatype ?? raw.type ?? '').toLowerCase();
+    items.push({ metaId, type: kind === 'movie' ? 'movie' : 'series', name: raw.title, year: raw.release_year ? String(raw.release_year) : undefined, tmdbId: tmdbFromIds(ids) });
+  }
+  return { items, complete: !more && raws.length < WATCHLIST_LIMIT };
+}
+
+/** When the account's watchlist last changed, as MDBList stamps it. Null when it cannot be read. */
+export async function mdblistWatchlistStamp(account: TrackerAccount): Promise<string | null> {
+  try {
+    const { data } = await call<{ watchlisted_at?: unknown }>(account, 'GET', '/sync/last_activities');
+    return typeof data?.watchlisted_at === 'string' && data.watchlisted_at ? data.watchlisted_at : null;
+  } catch (e) {
+    if (e instanceof TrackerError && e.kind === 'unauthorized') throw e;
+    return null;
+  }
+}
+
+const DROPPED_PAGE = 1000;
+
+/** The shows the account dropped (MDBList's sync group, which it marks beta: read defensively). */
+async function droppedShows(account: TrackerAccount): Promise<{ items: DroppedEntry[]; complete: boolean }> {
+  const items: DroppedEntry[] = [];
+  for (let offset = 0, page = 0; page < 10; page++) {
+    const { data } = await call<{ shows?: { dropped_at?: string | null; show?: { ids?: Ids; title?: string } }[]; pagination?: { has_more?: boolean; limit?: number } }>(account, 'GET', `/sync/dropped?limit=${DROPPED_PAGE}&offset=${offset}`);
+    if (!data || typeof data !== 'object' || (data.shows !== undefined && !Array.isArray(data.shows))) throw new TrackerError('retry', 'MDBList sent an answer that could not be read.');
+    for (const row of data.shows ?? []) {
+      // Taking a show up again keeps its record with the date emptied: such a row is not a dropped show.
+      if (row.dropped_at === null) continue;
+      const metaId = metaIdFromIds(row.show?.ids);
+      if (metaId) items.push({ metaId, type: 'series', name: row.show?.title, tmdbId: tmdbFromIds(row.show?.ids), at: timeOf(row.dropped_at) || undefined });
+    }
+    if (!data.pagination?.has_more || !(data.shows ?? []).length) return { items, complete: true };
+    const applied = Number(data.pagination.limit);
+    offset += Number.isFinite(applied) && applied > 0 ? applied : DROPPED_PAGE;
+  }
+  return { items, complete: false };
 }
 
 export const mdblistAdapter: TrackerAdapter = {
   id: 'mdblist',
   name: 'MDBList',
+  // Playback ids belong to the account they were read for.
+  reset: () => playbackIds.clear(),
 
   async pull(account) {
     const incomplete: NonNullable<PullResult['incomplete']> = [];
     const watched: WatchedEntry[] = [];
     const MAX_PAGES = 20;
     for (let offset = 0, page = 0; page < MAX_PAGES; page++) {
-      const { data } = await call<WatchedPage>(account, 'GET', `/sync/watched?limit=5000&offset=${offset}`);
+      const { data } = await call<WatchedPage>(account, 'GET', `/sync/watched?limit=${WATCHED_PAGE}&offset=${offset}`);
       // An empty body is a failed read, not an empty history.
       if (!data || typeof data !== 'object') throw new TrackerError('retry', 'MDBList sent an answer that could not be read.');
       for (const m of data?.movies ?? []) {
+        // Unwatching keeps the record with its date emptied: such a row is not a watched title.
+        if (m.last_watched_at === null) continue;
         const metaId = metaIdFromIds(m.movie?.ids);
         if (metaId) watched.push({ key: metaId, metaId, type: 'movie', at: timeOf(m.last_watched_at), tmdbId: tmdbFromIds(m.movie?.ids), synced: true });
       }
       for (const e of data?.episodes ?? []) {
+        const stamp = e.last_watched_at ?? e.watched_at;
+        if (stamp == null && (e.last_watched_at === null || e.watched_at === null)) continue;
         const metaId = metaIdFromIds(e.show?.ids);
         const season = e.episode?.season ?? e.episode?.season_number;
         const number = e.episode?.number ?? e.episode?.episode_number;
         if (!metaId || season === undefined || number === undefined) continue;
-        watched.push({ key: watchKey(metaId, season, number), metaId, type: 'series', season, episode: number, at: timeOf(e.last_watched_at ?? e.watched_at), tmdbId: tmdbFromIds(e.show?.ids), synced: true });
+        watched.push({ key: watchKey(metaId, season, number), metaId, type: 'series', season, episode: number, at: timeOf(stamp), tmdbId: tmdbFromIds(e.show?.ids), synced: true });
       }
-      const got = (data?.movies?.length ?? 0) + (data?.episodes?.length ?? 0);
+      const got = (data?.movies?.length ?? 0) + (data?.shows?.length ?? 0) + (data?.seasons?.length ?? 0) + (data?.episodes?.length ?? 0);
       if (!data?.pagination?.has_more || !got) break;
-      offset += got;
+      // The next page starts one page on. The answer holds several lists under one offset and
+      // one limit: going on by the number of rows received (movies and episodes together) can
+      // step over part of the longer list.
+      const applied = Number(data.pagination.limit);
+      offset += Number.isFinite(applied) && applied > 0 ? applied : WATCHED_PAGE;
       // More to come than this reads: what is missing from the list is not missing from the account.
       if (page === MAX_PAGES - 1) incomplete.push('watched');
     }
@@ -96,21 +192,13 @@ export const mdblistAdapter: TrackerAdapter = {
       progress.push({ key, metaId, type: isMovie ? 'movie' : 'series', season, episode, positionS: (p.progress / 100) * durationS, durationS, estimated: true, updatedAt: timeOf(p.paused_at), tmdbId: tmdbFromIds(isMovie ? p.movie?.ids : p.show?.ids), name: isMovie ? p.movie?.title : p.show?.title, synced: true });
     }
 
-    const watchlist: WatchlistEntry[] = [];
-    const WATCHLIST_LIMIT = 1000;
-    const wl = await call<unknown>(account, 'GET', `/watchlist/items?limit=${WATCHLIST_LIMIT}&unified=true`).catch(() => null);
-    const listRead = !!wl && !!wl.data && typeof wl.data === 'object';
-    const items = !listRead ? [] : Array.isArray(wl.data) ? wl.data : [...((wl.data as { movies?: unknown[] })?.movies ?? []), ...((wl.data as { shows?: unknown[] })?.shows ?? [])];
-    // Not read, or as long as the limit (so possibly cut off): nothing is removed locally on its word.
-    if (!listRead || items.length >= WATCHLIST_LIMIT) incomplete.push('watchlist');
-    for (const raw of items as { mediatype?: string; type?: string; title?: string; release_year?: number; ids?: Ids; imdb_id?: string; tmdb_id?: number; id?: number }[]) {
-      const ids = raw.ids ?? { imdb: raw.imdb_id, tmdb: raw.tmdb_id ?? raw.id };
-      const metaId = metaIdFromIds(ids);
-      if (!metaId) continue;
-      const kind = (raw.mediatype ?? raw.type ?? '').toLowerCase();
-      watchlist.push({ metaId, type: kind === 'movie' ? 'movie' : 'series', name: raw.title, year: raw.release_year ? String(raw.release_year) : undefined, tmdbId: tmdbFromIds(ids) });
-    }
-    return { progress, watched, watchlist: listRead ? watchlist : undefined, counts: { resume: progress.length, watched: watched.length }, incomplete, resumeCap: SCROBBLE_CAP_PERCENT / 100 };
+    const list = await mdblistWatchlist(account);
+    if (!list?.complete) incomplete.push('watchlist');
+
+    // Dropped shows are extra as well: when they cannot be read, the ones kept here stay.
+    const dropped = await droppedShows(account).catch(() => null);
+    if (!dropped?.complete) incomplete.push('dropped');
+    return { progress, watched, watchlist: list?.items, dropped: dropped?.items, counts: { resume: progress.length, watched: watched.length }, incomplete, resumeCap: SCROBBLE_CAP_PERCENT / 100 };
   },
 
   async push(account, op, h) {
@@ -126,11 +214,8 @@ export const mdblistAdapter: TrackerAdapter = {
       const b = w && watchedBody(w, w.at);
       if (!b) return 'skip';
       await call(account, 'POST', '/sync/watched', b);
-      const pid = playbackIds.get(op.key);
-      if (pid) {
-        await call(account, 'POST', '/scrobble/clear', { id: pid }).catch(() => undefined);
-        playbackIds.delete(op.key);
-      }
+      // The paused position of a finished title goes; the mark is what matters if that fails.
+      await clearPlayback(account, op.key, w).catch(() => undefined);
       return 'synced';
     }
     if (op.op === 'unwatched') {
@@ -139,11 +224,7 @@ export const mdblistAdapter: TrackerAdapter = {
       await call(account, 'POST', '/sync/watched/remove', b);
       return 'synced';
     }
-    const pid = playbackIds.get(op.key);
-    if (!pid) return 'skip';
-    await call(account, 'POST', '/scrobble/clear', { id: pid }).catch(() => undefined);
-    playbackIds.delete(op.key);
-    return 'synced';
+    return (await clearPlayback(account, op.key, op)) ? 'synced' : 'skip';
   },
 
   async watchlistAdd(account, t: TitleRef) {
@@ -154,6 +235,21 @@ export const mdblistAdapter: TrackerAdapter = {
   async watchlistRemove(account, t: TitleRef) {
     const ids = idsFor(t.metaId, t.tmdbId);
     await call(account, 'POST', '/watchlist/items/remove', t.type === 'movie' ? { movies: [ids] } : { shows: [ids] });
+  },
+
+  // MDBList keeps "dropped" on shows it has watch history for; one it has none for comes back
+  // as not found, and then stays dropped on this PC only.
+  async dropShow(account, t) {
+    const ids = idsFor(t.metaId, t.tmdbId);
+    if (t.type !== 'series' || (!ids.imdb && !ids.tmdb)) return 'skip';
+    const { data } = await call<{ not_found?: { shows?: number } }>(account, 'POST', '/sync/dropped', { shows: [{ ids, ...(t.at ? { dropped_at: new Date(t.at).toISOString() } : {}) }] });
+    return Number(data?.not_found?.shows) > 0 ? 'skip' : 'synced';
+  },
+
+  async resumeShow(account, t: TitleRef) {
+    const ids = idsFor(t.metaId, t.tmdbId);
+    if (t.type !== 'series' || (!ids.imdb && !ids.tmdb)) return 'skip';
+    await call(account, 'POST', '/sync/dropped/remove', { shows: [{ ids }] });
   },
 };
 

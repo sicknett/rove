@@ -84,7 +84,8 @@ describe('settings search', () => {
     // "language" is in the section's name; the size of subtitles is not about languages.
     expect(ids('language')).toContain('section:languages');
     expect(ids('language')).not.toContain('subtitleStyle.size');
-    expect(ids('dolby')[0]).toBe('audio.passthrough');
+    // Two controls are about Dolby: the Dolby Vision choice by its name, passthrough by its hint.
+    expect(ids('dolby')).toEqual(['sources.avoidDolbyVision', 'audio.passthrough']);
     // Words for a group still find what is under it.
     expect(ids('banner')).toEqual(expect.arrayContaining(['appearance.heroEnabled', 'appearance.heroSource', 'appearance.heroTrailers']));
   });

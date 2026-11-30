@@ -49,7 +49,7 @@ const newId = () => `p${Date.now().toString(36)}${Math.random().toString(36).sli
  * (`recs-cache`); and, encrypted, the tracker sign-in (`pmdb` is its older form). A new
  * per-profile document belongs in this list, or it outlives its profile.
  */
-export const PROFILE_DOCS = ['settings', 'home', 'collections', 'collections-seeded', 'history', 'tracks', 'links', 'searches', 'asks', 'foryou', 'recs', 'recs-cache'] as const;
+export const PROFILE_DOCS = ['settings', 'home', 'collections', 'collections-seeded', 'history', 'tracks', 'links', 'searches', 'asks', 'foryou', 'recs', 'recs-cache', 'shuffle', 'live'] as const;
 export const PROFILE_SECRETS = ['tracker', 'pmdb'] as const;
 
 /** Removes a deleted profile's files. */

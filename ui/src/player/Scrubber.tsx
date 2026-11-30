@@ -66,6 +66,13 @@ export function Scrubber({ segments = [] }: { segments?: Segment[] }) {
     trackRef.current?.classList.remove('is-dragging');
     mpv.command('seek', target.toFixed(3), 'absolute');
   };
+  // A drag that ends without a release here (the window lost the pointer): no seek, and the bar
+  // goes back to following the video instead of staying where the drag was.
+  const dropDrag = () => {
+    if (dragging.current === null) return;
+    dragging.current = null;
+    trackRef.current?.classList.remove('is-dragging');
+  };
 
   const buffered = duration > 0 ? Math.min(1, cacheTime / duration) : 0;
 
@@ -78,6 +85,8 @@ export function Scrubber({ segments = [] }: { segments?: Segment[] }) {
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
+        onPointerCancel={dropDrag}
+        onLostPointerCapture={dropDrag}
         onPointerLeave={() => setHover(null)}
         role="slider"
         aria-label="Position"

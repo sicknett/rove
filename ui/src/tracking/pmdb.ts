@@ -68,7 +68,17 @@ export interface PmdbList {
   item_count?: number;
 }
 
+/** A show the account dropped. */
+export interface PmdbDropped {
+  id?: string;
+  tmdb_id: number;
+  media_type: 'movie' | 'tv';
+  created?: string;
+}
+
 export interface PmdbListItem {
+  /** The item's own id on its list: what removing it takes (not the title's TMDB id). */
+  id?: string;
   tmdb_id: number;
   media_type: 'movie' | 'tv';
   added_at?: string;
@@ -267,10 +277,31 @@ export const pmdb = {
     await request(apiKey, 'POST', `/lists/${encodeURIComponent(listId)}/items`, {}, { tmdb_id: tmdbId, media_type: mediaType });
   },
 
-  /** Items are removed by their TMDB id. */
-  async removeListItem(apiKey: string, listId: string, tmdbId: number) {
+  /**
+   * Takes an item off a list. `itemId` is the item's own id on that list (`id` of a row of
+   * `listItems`), as the API reference has it: "The list item ID (path parameter)".
+   */
+  async removeListItem(apiKey: string, listId: string, itemId: string) {
     try {
-      await request(apiKey, 'DELETE', `/lists/${encodeURIComponent(listId)}/items/${tmdbId}`);
+      await request(apiKey, 'DELETE', `/lists/${encodeURIComponent(listId)}/items/${encodeURIComponent(itemId)}`);
+    } catch (e) {
+      if (!(e instanceof PmdbError && e.status === 404)) throw e;
+    }
+  },
+
+  /** A page of the shows the account dropped. */
+  async droppedPage(apiKey: string, page: number, perPage = 100) {
+    return parsePage<PmdbDropped>(await request(apiKey, 'GET', '/dropped', { page, perPage }));
+  },
+
+  /** Drops a show: hidden from Up Next, Progress and the calendar there, its history untouched. Dropping twice is fine. */
+  async dropShow(apiKey: string, tmdbId: number) {
+    await request(apiKey, 'POST', '/dropped', {}, { tmdb_id: tmdbId, media_type: 'tv' });
+  },
+
+  async undropShow(apiKey: string, tmdbId: number) {
+    try {
+      await request(apiKey, 'DELETE', `/dropped/${tmdbId}/tv`);
     } catch (e) {
       if (!(e instanceof PmdbError && e.status === 404)) throw e;
     }
