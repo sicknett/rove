@@ -12,6 +12,11 @@ The first update delivered from inside the app on a code-signed build.
 **Changed**
 - The trailer language setting is called "Trailers in", like the language setting beside it.
 
+**Checked**
+- Updated a real installed 0.4.0 from Settings → About: the Setup was downloaded and checked in
+  about a second, ROVE closed, Setup installed it without a question, and 0.4.1 was running
+  about three and a half seconds later, still signed. Windows Defender raised nothing.
+
 ## 0.4.0 — 2026-11-30
 
 The largest update so far: a full audit with fixes across the app, then most of what Strand

@@ -172,4 +172,4 @@ Screenshots: [`docs/screenshots`](docs/screenshots).
 - [x] Installer: per-user Setup.exe (no admin), Start menu and optional desktop shortcut, Apps list uninstaller, WebView2 check, updates in place keeping your data, uninstall asks before removing data (install, upgrade and uninstall checked silently)
 - [x] Code signing: program, Setup and uninstaller signed and timestamped (Azure Artifact Signing)
 - [x] Update check at start and in Settings → About; the button downloads the new Setup straight through the browser, with no web page to click through (unsigned builds)
-- [~] Installing the update from inside the app (signed download, install, reopen): on in signed builds from 0.4.0; first tried for real with the next release
+- [x] Installing the update from inside the app on signed builds: download, release-signature and hash check, install, reopen (0.4.0 → 0.4.1 on a real install: about five seconds from pressing Update to 0.4.1 running; Defender raised nothing)
