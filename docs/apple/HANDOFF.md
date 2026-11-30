@@ -4,8 +4,39 @@ Status: **not started**. This note is what someone needs to begin an iPhone and 
 ROVE on a Mac, in this same repository. Windows work continues on the Windows PC; nothing here
 changes the Windows app.
 
-Written 2026-11-25, at ROVE 0.3.0. Where something below was read from documentation and not
+Written 2026-11-25, at ROVE 0.3.0; brought up to date 2026-11-30, at ROVE 0.3.1. Where something below was read from documentation and not
 tried, it says so.
+
+## Keeping in step with the Windows work (updated 2026-11-30)
+
+The interface in `ui/` is shared, so most features reach an Apple build by pulling, not by
+being rebuilt. Three files say what there is and what is coming; read them after every pull:
+
+- `FEATURES.md`: what ROVE does today, and what has actually been checked.
+- `CHANGELOG.md`: what changed in each release.
+- `docs/roadmap/strand-parity.md`: the work list for matching Strand, feature by feature, with
+  the order of work. Everything on it is being built in `ui/` on Windows unless it says otherwise.
+
+A large batch is in progress on Windows right now and is not in the repository yet: a full bug
+audit, the Home row editor, better recommendations, share choices, Search themes, media-server
+sign-ins and Live TV. It lands as the next release. Until it does:
+
+- **Do on the Mac now:** the toolchain and the one-day player test (steps 1 and 2 under
+  "Suggested order"). They do not depend on `ui/`.
+- **Wait for the next release before** building the shell around the interface or doing the
+  touch layout: `ui/` is changing in most files, and work done against today's copy would be
+  redone.
+- **Never edit `ui/`, `shell/`, `installer/` or `tools/` from the Mac while this is going on.**
+  If the Apple side needs something changed there, write it down in `docs/apple/` and it will
+  be done on Windows.
+
+What the new work will ask of an Apple shell, beyond the four things described below:
+- Live TV fetches very large guide files through a new endpoint of the local service (being
+  designed now; it will be described in `shell/src/api.rs`), and plays live streams with its own
+  small player over the same bridge. The player adapter must cope with a stream that has no
+  duration and cannot seek.
+- New-episode notifications use the system's notifications.
+- Opening a share file or a setup code needs nothing from the shell.
 
 ## What is decided
 
