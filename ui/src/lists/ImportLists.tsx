@@ -113,7 +113,7 @@ export function ImportListsDialog({ onClose, into, start }: { onClose: () => voi
             {mode === 'folders' && target === NEW && <TextField value={newTitle} onChange={setNewTitle} placeholder="Name of the new collection" aria-label="Name of the new collection" />}
             <p className="pick__note">
               {mode === 'rows'
-                ? 'Each list becomes its own row of posters on Home. Move, rename or hide it in Settings → Home layout, or from the row’s menu.'
+                ? 'Each list becomes its own row of posters on Home. Move, rename or hide it in Settings → Home, or from the row’s menu.'
                 : 'Each list becomes a folder tile in the collection’s row on Home, with the list as its source.'}
             </p>
           </div>

@@ -1,6 +1,7 @@
-// Settings → Subtitles & languages: which languages to play and read (a first choice, then
-// fallbacks), when subtitles come on and which kind, where to find more on the web, and how
-// plain subtitles look (with a live preview that stays in view while you adjust).
+// Settings → Audio & subtitles: which languages to play and read (a first choice, then
+// fallbacks), volume and timing (audio.tsx), when subtitles come on and which kind, how plain
+// subtitles look (with a live preview that stays in view while you adjust), and where to find
+// more on the web. Passthrough and the finer subtitle settings are under Advanced.
 
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, GripVertical, X } from 'lucide-react';
@@ -26,6 +27,7 @@ import { subtitlePreview, SUBTITLE_FONTS } from '../../player/subtitles/preview'
 import { forgetSearches } from '../../player/subtitles/search';
 import { SOURCE_NAMES } from '../../player/subtitles/types';
 import { Button, Segmented, Select, Slider, Switch, TextField } from '../../ui/controls';
+import { AudioGroup, PassthroughRow } from './audio';
 import { entryOf } from './catalog';
 import { Advanced, Group, SettingRow, Swatches, type SwatchOption } from './parts';
 
@@ -81,21 +83,21 @@ function LanguageList({ value, onChange, kind, empty }: { value: string[]; onCha
 }
 
 const SUB_MODES: { value: SubtitleMode; label: string; detail: string }[] = [
-  { value: 'auto', label: 'Automatic', detail: 'On when the audio is not in one of your subtitle languages. Otherwise only the forced track, for lines in another language.' },
-  { value: 'always', label: 'Always', detail: 'Full subtitles on everything, in the first of your subtitle languages a title has.' },
-  { value: 'forced', label: 'Forced only', detail: 'Only the forced track: signs, and lines spoken in another language.' },
-  { value: 'off', label: 'Never', detail: 'Subtitles stay off until you turn them on in the player.' },
+  { value: 'auto', label: 'Automatic', detail: 'On when the audio is not in a language you read.' },
+  { value: 'always', label: 'Always', detail: 'On for everything.' },
+  { value: 'forced', label: 'Forced only', detail: 'Only signs and lines in another language.' },
+  { value: 'off', label: 'Never', detail: 'Off until you turn them on in the player.' },
 ];
 
-const SUB_TYPES: { value: SubtitleType; label: string; detail: string }[] = [
-  { value: 'standard', label: 'Standard', detail: 'Dialogue only. A track with sound descriptions is used when a language has no other.' },
-  { value: 'sdh', label: 'SDH', detail: 'For the deaf and hard of hearing: with [door slams] and speaker names. A plain track is used when a language has no such one.' },
-  { value: 'forced', label: 'Forced only', detail: 'Only tracks for signs and foreign lines. Full subtitles never come on by themselves, whatever is chosen above.' },
+const SUB_TYPES: { value: SubtitleType; label: string }[] = [
+  { value: 'standard', label: 'Standard' },
+  { value: 'sdh', label: 'SDH' },
+  { value: 'forced', label: 'Forced only' },
 ];
 
-const ANIME: { value: AnimeAudio; label: string; detail: string }[] = [
-  { value: 'dub', label: 'Dubbed', detail: 'Like everything else: the first of your audio languages it has, with subtitles by the rule below.' },
-  { value: 'original', label: 'Original with subtitles', detail: 'In Japanese, with full subtitles in your subtitle languages unless subtitles are set to Never. A show you picked tracks for keeps those.' },
+const ANIME: { value: AnimeAudio; label: string }[] = [
+  { value: 'dub', label: 'Dubbed' },
+  { value: 'original', label: 'Japanese' },
 ];
 
 /** The sizes the player's subtitle menu offers, by name. */
@@ -262,10 +264,7 @@ function OpenSubtitlesAccount() {
     <div className="subsrc__account">
       {!hasKey && (
         <>
-          <p className="subsrc__words">
-            This build of ROVE has no OpenSubtitles application key. It is one key for ROVE itself, registered by whoever builds it at opensubtitles.com (your profile, then API consumers). OpenSubtitles does not let an app ask each person for
-            a key of their own: everyone else signs in with their account instead.
-          </p>
+          <p className="subsrc__words">This build has no OpenSubtitles app key. Whoever builds ROVE registers one at opensubtitles.com; everyone else just signs in.</p>
           <div className="inline-form">
             <TextField value={key} onChange={setKey} secret placeholder="ROVE’s application key" aria-label="ROVE’s OpenSubtitles application key" onKeyDown={(e) => e.key === 'Enter' && key.trim() && void run(() => setOsAppKey(key).then(() => setKey('')))} />
             <Button variant="primary" busy={busy} disabled={!key.trim()} onClick={() => void run(() => setOsAppKey(key).then(() => setKey('')))}>
@@ -288,7 +287,7 @@ function OpenSubtitlesAccount() {
           <span className="subsrc__words">
             Signed in as {os?.username}
             {os?.vip ? ' (VIP)' : ''}
-            {os?.allowed ? `: ${os.allowed.toLocaleString('en-US')} downloads a day.` : '.'} The sign-in is kept on this PC, encrypted for your Windows account, to renew it each day.
+            {os?.allowed ? `: ${os.allowed.toLocaleString('en-US')} downloads a day.` : '.'}
           </span>
         )}
         {hasKey && (
@@ -447,42 +446,30 @@ export function SubtitlesSection() {
   const boxed = st.background === 'box';
   const textColours = withSaved(TEXT_COLOURS, st.color);
   const outlineColours = withSaved(OUTLINE_COLOURS, st.outlineColor);
-  const edgeHint =
-    boxed && dropped
-      ? 'A box takes the drop shadow’s place, so only the outline is drawn.'
-      : st.background === 'shadow' && st.edge !== 'none'
-        ? 'With the soft shadow behind, the outline and the drop shadow are drawn soft-edged too.'
-        : undefined;
+  const edgeHint = boxed && dropped ? 'With a box, only the outline is drawn.' : undefined;
 
   return (
     <>
-      <Group title="Languages" note="A language answers in its regional kinds too: Portuguese from Portugal is used for a Brazilian reader before the next language. Each show also remembers the audio and subtitles you pick while watching it, and that choice wins over these.">
+      <Group title="Languages" note="A show remembers the tracks you pick while watching it.">
         <SettingRow id="languages.audio" stacked>
-          <LanguageList value={l.audio} onChange={(v) => set('languages', { audio: v })} kind="audio language" empty="None chosen: each title plays its own default audio." />
+          <LanguageList value={l.audio} onChange={(v) => set('languages', { audio: v })} kind="audio language" empty="None: each title plays its default audio." />
         </SettingRow>
         <SettingRow id="languages.subtitles" stacked>
-          <LanguageList value={l.subtitles} onChange={(v) => set('languages', { subtitles: v })} kind="subtitle language" empty="None chosen: subtitles only come on when you pick them in the player." />
+          <LanguageList value={l.subtitles} onChange={(v) => set('languages', { subtitles: v })} kind="subtitle language" empty="None: subtitles come on only when you pick them." />
         </SettingRow>
-        <SettingRow id="languages.animeAudio" hint={ANIME.find((a) => a.value === l.animeAudio)?.detail}>
-          <Segmented label="Anime plays" value={l.animeAudio} options={ANIME.map(({ value, label }) => ({ value, label }))} onChange={(v) => set('languages', { animeAudio: v })} />
+        <SettingRow id="languages.animeAudio">
+          <Segmented label="Anime audio" value={l.animeAudio} options={ANIME} onChange={(v) => set('languages', { animeAudio: v })} />
         </SettingRow>
       </Group>
+
+      <AudioGroup />
 
       <Group title="Subtitles">
         <SettingRow id="languages.subtitleMode" hint={SUB_MODES.find((m) => m.value === l.subtitleMode)?.detail}>
-          <Segmented label="Turn subtitles on" value={l.subtitleMode} options={SUB_MODES.map(({ value, label }) => ({ value, label }))} onChange={(v) => set('languages', { subtitleMode: v })} />
+          <Segmented label="Show subtitles" value={l.subtitleMode} options={SUB_MODES.map(({ value, label }) => ({ value, label }))} onChange={(v) => set('languages', { subtitleMode: v })} />
         </SettingRow>
-        <SettingRow id="languages.subtitleType" hint={SUB_TYPES.find((t) => t.value === l.subtitleType)?.detail}>
-          <Segmented label="Kind of subtitles" value={l.subtitleType} options={SUB_TYPES.map(({ value, label }) => ({ value, label }))} onChange={(v) => set('languages', { subtitleType: v })} />
-        </SettingRow>
-      </Group>
-
-      <Group title="Subtitle sources" note="Your subtitle addons are asked as before. These are searched as well, with your own account or key, kept encrypted on this PC and used by every profile.">
-        <SettingRow id="languages.onlineSources" stacked>
-          <SubtitleSources value={l.onlineSources} onChange={(v) => set('languages', { onlineSources: v })} />
-        </SettingRow>
-        <SettingRow id="languages.onlineAuto">
-          <Switch checked={l.onlineAuto} onChange={(v) => set('languages', { onlineAuto: v })} label="Pick the best match by itself" />
+        <SettingRow id="languages.subtitleType">
+          <Segmented label="Subtitle type" value={l.subtitleType} options={SUB_TYPES} onChange={(v) => set('languages', { subtitleType: v })} />
         </SettingRow>
       </Group>
 
@@ -493,21 +480,21 @@ export function SubtitlesSection() {
             <div className="segmented segmented--sm" role="radiogroup" aria-label="Preview over">
               {(['picture', 'bright', 'dark'] as Backdrop[]).map((b) => (
                 <button key={b} type="button" role="radio" aria-checked={backdrop === b} className={`segmented__item ${backdrop === b ? 'is-on' : ''}`} onClick={() => setBackdrop(b)}>
-                  {b === 'picture' ? 'Picture' : b === 'bright' ? 'Bright scene' : 'Dark scene'}
+                  {b === 'picture' ? 'Picture' : b === 'bright' ? 'Bright' : 'Dark'}
                 </button>
               ))}
             </div>
           </div>
           <SubtitlePreview style={st} backdrop={backdrop} />
         </div>
-        <Group note="The preview is half the size of the real thing, and is drawn the way the player draws: letters, their edge, and what is behind them.">
+        <Group note="The preview is drawn at half size.">
           <SettingRow id="subtitleStyle.size">
             <Slider value={st.size} min={28} max={80} onChange={(v) => set('subtitleStyle', { size: v })} label="Subtitle size" format={(v) => (SIZE_NAMES[v] ? `${v} · ${SIZE_NAMES[v]}` : String(v))} />
           </SettingRow>
-          <SettingRow id="subtitleStyle.font" stacked hint={fontMissing ? `${font} is not installed on this PC, so the player draws subtitles in its fallback font. Pick one of the others.` : undefined}>
+          <SettingRow id="subtitleStyle.font" stacked hint={fontMissing ? `${font} is not on this PC, so a fallback font is used.` : undefined}>
             <FontPicker value={font} options={fonts} onChange={(v) => set('subtitleStyle', { font: v })} />
           </SettingRow>
-          <SettingRow id="subtitleStyle.weight" hint={face.exact ? undefined : `${font} has no medium weight, so it is drawn regular. Segoe UI has one.`}>
+          <SettingRow id="subtitleStyle.weight" hint={face.exact ? undefined : `${font} has no medium, so it is drawn regular.`}>
             <Segmented
               label="Weight"
               value={st.weight}
@@ -530,14 +517,14 @@ export function SubtitlesSection() {
               options={[
                 { value: 'none', label: 'None' },
                 { value: 'outline', label: 'Outline' },
-                { value: 'shadow', label: 'Drop shadow' },
+                { value: 'shadow', label: 'Shadow' },
                 { value: 'both', label: 'Both' },
               ]}
             />
           </SettingRow>
           <SettingRow id="subtitleStyle.background">
             <Segmented
-              label="Behind the text"
+              label="Background"
               value={st.background}
               onChange={(v) => set('subtitleStyle', { background: v })}
               options={[
@@ -547,38 +534,51 @@ export function SubtitlesSection() {
               ]}
             />
           </SettingRow>
-          <SettingRow id="subtitleStyle.backgroundOpacity" disabled={st.background === 'none' && 'Nothing is behind the text.'}>
-            <Slider value={st.backgroundOpacity} min={0} max={100} step={5} onChange={(v) => set('subtitleStyle', { backgroundOpacity: v })} label="Opacity of what is behind the text" format={(v) => `${v} %`} />
+          <SettingRow id="subtitleStyle.backgroundOpacity" disabled={st.background === 'none' && 'No background is chosen.'}>
+            <Slider value={st.backgroundOpacity} min={0} max={100} step={5} onChange={(v) => set('subtitleStyle', { backgroundOpacity: v })} label="Background opacity" format={(v) => `${v} %`} />
           </SettingRow>
           <SettingRow id="subtitleStyle.keepStyling">
-            <Switch checked={st.keepStyling} onChange={(v) => set('subtitleStyle', { keepStyling: v })} label="Styled subtitles keep their own look" />
+            <Switch checked={st.keepStyling} onChange={(v) => set('subtitleStyle', { keepStyling: v })} label="Keep styled subtitles" />
           </SettingRow>
         </Group>
-        <Advanced section="languages" contains="Edge thickness and colour, position, timing offset">
-          <Group>
-            <SettingRow id="subtitleStyle.outlineSize" disabled={st.edge === 'none' && 'The edge is set to None.'}>
-              <Slider value={st.outlineSize} min={THICKNESS_MIN} max={THICKNESS_MAX} step={0.5} onChange={(v) => set('subtitleStyle', { outlineSize: v })} label="Edge thickness" format={(v) => v.toFixed(1)} />
-            </SettingRow>
-            <SettingRow id="subtitleStyle.outlineColor" disabled={!outlined && 'The edge has no outline.'}>
-              <Swatches label="Outline colour" value={chosen(outlineColours, st.outlineColor)} options={outlineColours} onChange={(v) => set('subtitleStyle', { outlineColor: v })} />
-            </SettingRow>
-            <SettingRow id="subtitleStyle.marginY">
-              <Slider value={st.marginY} min={10} max={160} step={2} onChange={(v) => set('subtitleStyle', { marginY: v })} label="Distance from the bottom" format={(v) => String(v)} />
-            </SettingRow>
-            <SettingRow id="subtitleStyle.delayMs">
-              <Slider
-                value={Math.max(-3000, Math.min(3000, st.delayMs))}
-                min={-3000}
-                max={3000}
-                step={50}
-                onChange={(v) => set('subtitleStyle', { delayMs: Math.max(-DELAY_LIMIT_MS, Math.min(DELAY_LIMIT_MS, v)) })}
-                label="Subtitle timing offset, in milliseconds"
-                format={(v) => `${v > 0 ? '+' : ''}${v} ms`}
-              />
-            </SettingRow>
-          </Group>
-        </Advanced>
       </div>
+
+      <Group title="Subtitle search" note="Searched as well as your subtitle addons. Accounts and keys are stored encrypted and shared by every profile.">
+        <SettingRow id="languages.onlineSources" stacked>
+          <SubtitleSources value={l.onlineSources} onChange={(v) => set('languages', { onlineSources: v })} />
+        </SettingRow>
+        <SettingRow id="languages.onlineAuto">
+          <Switch checked={l.onlineAuto} onChange={(v) => set('languages', { onlineAuto: v })} label="Download automatically" />
+        </SettingRow>
+      </Group>
+
+      <Advanced section="languages" contains="Surround passthrough, subtitle edge, position and timing">
+        <Group title="Audio">
+          <PassthroughRow />
+        </Group>
+        <Group title="Subtitles">
+          <SettingRow id="subtitleStyle.outlineSize" disabled={st.edge === 'none' && 'Edge is set to None.'}>
+            <Slider value={st.outlineSize} min={THICKNESS_MIN} max={THICKNESS_MAX} step={0.5} onChange={(v) => set('subtitleStyle', { outlineSize: v })} label="Edge thickness" format={(v) => v.toFixed(1)} />
+          </SettingRow>
+          <SettingRow id="subtitleStyle.outlineColor" disabled={!outlined && 'Edge has no outline.'}>
+            <Swatches label="Outline colour" value={chosen(outlineColours, st.outlineColor)} options={outlineColours} onChange={(v) => set('subtitleStyle', { outlineColor: v })} />
+          </SettingRow>
+          <SettingRow id="subtitleStyle.marginY">
+            <Slider value={st.marginY} min={10} max={160} step={2} onChange={(v) => set('subtitleStyle', { marginY: v })} label="Height from bottom" format={(v) => String(v)} />
+          </SettingRow>
+          <SettingRow id="subtitleStyle.delayMs">
+            <Slider
+              value={Math.max(-3000, Math.min(3000, st.delayMs))}
+              min={-3000}
+              max={3000}
+              step={50}
+              onChange={(v) => set('subtitleStyle', { delayMs: Math.max(-DELAY_LIMIT_MS, Math.min(DELAY_LIMIT_MS, v)) })}
+              label="Subtitle offset, in milliseconds"
+              format={(v) => `${v > 0 ? '+' : ''}${v} ms`}
+            />
+          </SettingRow>
+        </Group>
+      </Advanced>
     </>
   );
 }

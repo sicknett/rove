@@ -62,6 +62,8 @@ export interface Settings {
     trailersMuted: boolean;
     /** The language trailers are wanted in (`en`, `de`). English stands in when a title has none in it. */
     trailerLanguage: string;
+    /** Where trailers come from: IMDb's own file first (YouTube when it has none), or YouTube only. */
+    trailerSource: 'imdb' | 'youtube';
   };
   playback: {
     autoPlayNext: boolean;
@@ -254,6 +256,7 @@ export const DEFAULT_SETTINGS: Settings = {
     previewDelay: 0.5,
     trailersMuted: true,
     trailerLanguage: 'en',
+    trailerSource: 'imdb',
   },
   playback: {
     autoPlayNext: true,

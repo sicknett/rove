@@ -105,7 +105,7 @@ export function AddonsSection() {
 
   return (
     <>
-      <Group id="addons.install" title="Add an addon" note="Paste the manifest link from the addon’s configure page (it ends in /manifest.json). Links can carry your configuration and its keys, so they are stored encrypted. Addons are shared by every profile.">
+      <Group id="addons.install" title="Add an addon" note="Paste the link ending in /manifest.json. Links can carry keys, so they are stored encrypted.">
         <div className="inline-form inline-form--pad">
           <TextField value={link} onChange={setLink} placeholder="https://…/manifest.json" aria-label="Manifest link" error={adding.error} onKeyDown={(e) => e.key === 'Enter' && void adding.install(link)} />
           <Button variant="primary" icon={<Plus size={16} />} busy={adding.busy} disabled={!link.trim()} onClick={() => void adding.install(link)}>
@@ -116,7 +116,7 @@ export function AddonsSection() {
       <Group
         id="addons.installed"
         title="Installed"
-        note="Order matters: metadata and sources are asked in this order, and the first addon’s answer wins for metadata. The chips under an addon switch off one part of it (its catalogs, say) and keep the rest; the switch turns the whole addon off without removing it."
+        note="The first addon wins for metadata. The chips switch one part of an addon on or off."
       >
         <div className="s-row s-row--actions">
           <Button
@@ -142,7 +142,7 @@ export function AddonsSection() {
         {addons.map((a, i) => (
           <AddonRow key={a.url} addon={a} index={i} total={addons.length} unanswered={unanswered.includes(a.manifest.name)} />
         ))}
-        {!addons.length && <p className="s-empty">No addons yet. Add a metadata addon (such as AIOMetadata or Cinemeta) and a stream addon (such as AIOStreams) above.</p>}
+        {!addons.length && <p className="s-empty">No addons yet. Add a metadata addon, such as Cinemeta, and a stream addon.</p>}
       </Group>
       <ReplaceAddonDialog state={adding} />
     </>

@@ -20,7 +20,7 @@ vi.stubGlobal('window', {
 });
 const movePointer = (clientX: number) => listeners.get('pointermove')?.({ clientX });
 
-const { armPreview, claimPreview, cubicBezier, disarmPreview, DWELL_MS, EASE_OUT, formatRuntime, previewArt, previewFacts, previewsOn, revealShift } = await import('./preview');
+const { armPreview, claimPreview, cubicBezier, disarmPreview, DWELL_MS, EASE_OUT, floatPlacement, floatSize, formatRuntime, previewArt, previewFacts, previewsOn, revealShift } = await import('./preview');
 const { DEFAULT_SETTINGS, useSettings } = await import('../state/settings');
 const { useContextMenu } = await import('../ui/contextmenu');
 
@@ -111,6 +111,64 @@ describe('when a poster opens', () => {
     expect(warm).toHaveBeenCalledTimes(1);
   });
 
+  it('is made ready a quarter of a second before it opens, and that is undone if it does not open', () => {
+    const open = vi.fn();
+    const warm = vi.fn();
+    const cool = vi.fn();
+    const p = poster();
+    armPreview(asElement(p), 150, open, warm, DWELL_MS, cool);
+    vi.advanceTimersByTime(DWELL_MS / 2);
+    expect(warm).toHaveBeenCalledTimes(1);
+    expect(cool).not.toHaveBeenCalled();
+    // The pointer leaves before it opens: what was made ready goes.
+    disarmPreview();
+    expect(cool).toHaveBeenCalledTimes(1);
+    disarmPreview();
+    expect(cool).toHaveBeenCalledTimes(1);
+    expect(open).not.toHaveBeenCalled();
+  });
+
+  it('opening keeps what was made ready, and the next leave does not undo it', () => {
+    const open = vi.fn();
+    const cool = vi.fn();
+    armPreview(asElement(poster()), 150, open, () => undefined, DWELL_MS, cool);
+    vi.advanceTimersByTime(DWELL_MS);
+    expect(open).toHaveBeenCalledTimes(1);
+    disarmPreview();
+    expect(cool).not.toHaveBeenCalled();
+  });
+
+  it('another poster taking over, the card scrolling away or a press undoes the warming', () => {
+    const coolA = vi.fn();
+    const coolB = vi.fn();
+    armPreview(asElement(poster()), 150, vi.fn(), () => undefined, DWELL_MS, coolA);
+    vi.advanceTimersByTime(DWELL_MS / 2);
+    const b = poster();
+    armPreview(asElement(b), 150, vi.fn(), () => undefined, DWELL_MS, coolB);
+    expect(coolA).toHaveBeenCalledTimes(1);
+    vi.advanceTimersByTime(DWELL_MS / 2);
+    b.hovered = false;
+    vi.advanceTimersByTime(DWELL_MS);
+    expect(coolB).toHaveBeenCalledTimes(1);
+    // Nothing was made ready before the first look: nothing to undo.
+    const coolC = vi.fn();
+    armPreview(asElement(poster()), 150, vi.fn(), () => undefined, DWELL_MS, coolC);
+    disarmPreview();
+    expect(coolC).not.toHaveBeenCalled();
+  });
+
+  it('with a longer wait chosen, it is still made ready only a quarter of a second before', () => {
+    const open = vi.fn();
+    const warm = vi.fn();
+    armPreview(asElement(poster()), 150, open, warm, 2000);
+    vi.advanceTimersByTime(2000 - DWELL_MS / 2 - 1);
+    expect(warm).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1);
+    expect(warm).toHaveBeenCalledTimes(1);
+    vi.advanceTimersByTime(DWELL_MS / 2);
+    expect(open).toHaveBeenCalledTimes(1);
+  });
+
   it('is told where the pointer is by then, and follows it only while a poster waits', () => {
     const open = vi.fn();
     expect(listeners.size).toBe(0);
@@ -199,6 +257,44 @@ describe('making room in the row', () => {
     expect(-150 - back + 470).toBeGreaterThan(20);
     // A pointer at the card's very edge is not a reason to move a card that fits.
     expect(card(530, { pointerX: 531 })).toBe(0);
+  });
+});
+
+describe('a preview that floats over its card (grids, wide cards)', () => {
+  // A grid from 100 to 1300 across, on a screen from 40 (under its title bar) to 900 down.
+  const grid = { left: 100, right: 1300, top: 40, bottom: 900 };
+  const poster = (left: number, top = 300) => ({ left, top, width: 193, height: 290 });
+
+  it('a poster opens to a 16:9 picture of its own height; a wide card grows a fifth', () => {
+    expect(floatSize('poster', { width: 193, height: 290 })).toEqual({ width: 516, height: 290 });
+    expect(floatSize('wide', { width: 334, height: 188 })).toEqual({ width: 401, height: 226 });
+  });
+
+  it('is centred across the card, level with its top, when there is room', () => {
+    const size = floatSize('poster', poster(600));
+    expect(floatPlacement(poster(600), size, grid)).toEqual({ x: Math.round((193 - 516) / 2), y: 0 });
+  });
+
+  it('stays inside the grid at either end, without moving anything', () => {
+    // The first column: it grows to the right of the card.
+    expect(floatPlacement(poster(100), { width: 516, height: 290 }, grid)).toEqual({ x: 0, y: 0 });
+    // The last: to the left, ending where the card ends.
+    const last = poster(1300 - 193);
+    const { x } = floatPlacement(last, { width: 516, height: 290 }, grid);
+    expect(last.left + x + 516).toBe(1300);
+  });
+
+  it('starts at the left of a space too narrow for it', () => {
+    expect(floatPlacement(poster(150), { width: 516, height: 290 }, { left: 140, right: 500 })).toEqual({ x: -10, y: 0 });
+  });
+
+  it('is kept on the screen up and down: a card half under the title bar, or under the bottom edge', () => {
+    expect(floatPlacement(poster(600, -100), { width: 516, height: 290 }, grid).y).toBe(140);
+    expect(floatPlacement(poster(600, 800), { width: 516, height: 290 }, grid).y).toBe(900 - 290 - 800);
+  });
+
+  it('in a row only sideways: a wide card grows down into the room under it', () => {
+    expect(floatPlacement({ left: 500, top: -50, width: 334, height: 188 }, { width: 401, height: 226 }, { left: 140, right: 1400 })).toEqual({ x: -33, y: 0 });
   });
 });
 

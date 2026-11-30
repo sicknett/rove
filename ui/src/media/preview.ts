@@ -1,5 +1,6 @@
-// A poster's hover preview in a row: when it may open, how the row makes room for it, and the
-// line of facts it shows. The drawing is in CardPreview; the card's part is in cards.tsx.
+// A card's hover preview: when it may open, how a row makes room for a poster that opens in it,
+// where one that floats over its card goes (in a grid, and a wide card), and the line of facts
+// it shows. The drawing is in CardPreview; the card's part is in cards.tsx (usePreview).
 //
 // Nothing here costs a card that is not under the pointer: no card subscribes to anything and
 // nothing listens for scrolling. The one card the pointer is on is looked at twice, a quarter of
@@ -37,16 +38,20 @@ export function previewsOn(): boolean {
 let waiting: number | undefined;
 let pointerX = 0;
 const follow = (e: PointerEvent) => void (pointerX = e.clientX);
+// What undoes the warming of the poster that waits (its hidden preview and trailer go).
+let cooling: (() => void) | undefined;
 
 /**
  * The pointer has come onto a poster (at `x`): `open` runs once it has rested there for the wait
  * chosen in Settings (`dwell`), and is told where on the screen the pointer then is. Resting means
  * the poster is still under the pointer and has not moved meanwhile, so nothing opens while the
  * page or the row scrolls, or under a menu. `warm` runs at the first look, a quarter of a second
- * before it can open (the picture can be on its way by the time the card opens). One poster waits
- * at a time, and the pointer is only followed while one does.
+ * before it can open: the card gets its preview ready out of sight, trailer and all, so that the
+ * trailer is already loading when the card opens. `cool` runs if it then does not open after all
+ * (the pointer left or pressed, another poster took over). One poster waits at a time, and the
+ * pointer is only followed while one does.
  */
-export function armPreview(el: HTMLElement, x: number, open: (pointerX: number) => void, warm?: () => void, dwell = dwellMs()) {
+export function armPreview(el: HTMLElement, x: number, open: (pointerX: number) => void, warm?: () => void, dwell = dwellMs(), cool?: () => void) {
   disarmPreview();
   pointerX = x;
   window.addEventListener('pointermove', follow, { passive: true });
@@ -57,9 +62,14 @@ export function armPreview(el: HTMLElement, x: number, open: (pointerX: number) 
     if (!el.isConnected || !el.matches(':hover')) return disarmPreview();
     const r = el.getBoundingClientRect();
     const still = !!seen && Math.abs(r.left - seen.x) < 1 && Math.abs(r.top - seen.y) < 1;
-    if (!seen) warm?.();
+    if (!seen && warm) {
+      warm();
+      cooling = cool;
+    }
     seen = { x: r.left, y: r.top };
     if (still && !useContextMenu.getState().open) {
+      // Opening is not cooling: what was made ready is what opens.
+      cooling = undefined;
       disarmPreview();
       open(pointerX);
     } else waiting = window.setTimeout(look, SETTLE_MS);
@@ -72,6 +82,9 @@ export function disarmPreview() {
   window.clearTimeout(waiting);
   waiting = undefined;
   window.removeEventListener('pointermove', follow);
+  const cool = cooling;
+  cooling = undefined;
+  cool?.();
 }
 
 let closeOpen: (() => void) | undefined;
@@ -118,6 +131,45 @@ export function revealShift({ cardLeft, openWidth, unitLeft, viewLeft, viewRight
   const least = Math.min(0, cardLeft - pointerX + POINTER_INSET);
   const most = Math.max(0, right - pointerX - POINTER_INSET);
   return Math.min(Math.max(shift, least), most);
+}
+
+/** A wide card (already a 16:9 picture) grows this much when it opens: a little, and inside the room its row leaves under it. */
+export const WIDE_GROW = 1.2;
+
+/** A box on the screen. */
+export interface Box {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+}
+
+/** Where a preview may lie: the edges it must stay inside. Without top and bottom it is only kept in sideways. */
+export interface Bounds {
+  left: number;
+  right: number;
+  top?: number;
+  bottom?: number;
+}
+
+/**
+ * Where a preview that floats over its card (in a grid, and a wide card anywhere) opens: as wide
+ * and high as `size`, level with the top of the card's picture and centred across it, then moved
+ * just enough to lie inside `bounds` (the grid, or the part of the row cards rest in, and the
+ * screen). Too wide for them, it starts at their left. Its place relative to the card's picture.
+ */
+export function floatPlacement(frame: Box, size: { width: number; height: number }, bounds: Bounds): { x: number; y: number } {
+  const keep = (start: number, length: number, low: number, high: number) => (length >= high - low ? low : Math.min(Math.max(start, low), high - length));
+  const left = keep(frame.left + (frame.width - size.width) / 2, size.width, bounds.left, bounds.right);
+  const top = bounds.top === undefined || bounds.bottom === undefined ? frame.top : keep(frame.top, size.height, bounds.top, bounds.bottom);
+  return { x: Math.round(left - frame.left), y: Math.round(top - frame.top) };
+}
+
+/** The size a preview opens to over a card whose picture is `frame` (see `floatPlacement`). */
+export function floatSize(kind: 'poster' | 'wide', frame: { width: number; height: number }): { width: number; height: number } {
+  if (kind === 'wide') return { width: Math.round(frame.width * WIDE_GROW), height: Math.round(frame.height * WIDE_GROW) };
+  // A poster opens to a 16:9 picture of its own height, as it does in a row.
+  return { width: Math.round(frame.height * (16 / 9)), height: Math.round(frame.height) };
 }
 
 /** A CSS `cubic-bezier(x1, y1, x2, y2)` timing function: progress (0..1) for a share of the time (0..1). */

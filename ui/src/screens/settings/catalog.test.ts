@@ -48,13 +48,23 @@ describe('the settings catalog', () => {
     }
   });
 
+  it('keeps labels to a few words and hints to one short line', () => {
+    const words = (t: string) => t.trim().split(/\s+/).length;
+    for (const e of ENTRIES) {
+      expect(words(e.label), `${e.id}: ${e.label}`).toBeLessThanOrEqual(5);
+      if (e.hint) expect(words(e.hint), `${e.id}: ${e.hint}`).toBeLessThanOrEqual(12);
+    }
+  });
+
   it('keeps the links other screens use', () => {
-    for (const id of ['accounts', 'addons', 'servers', 'home', 'about', 'playback', 'languages', 'audio', 'appearance', 'profiles', 'data']) {
+    for (const id of ['accounts', 'addons', 'servers', 'livetv', 'metadata', 'general', 'home', 'about', 'playback', 'languages', 'appearance', 'profiles', 'data']) {
       expect(resolveSection(id)).toEqual({ section: id });
     }
-    // Sources moved into Playback: the old link lands on what replaced it.
+    // Sources moved into Playback, and Audio into Audio & subtitles: an old link lands on what replaced it.
     expect(resolveSection('sources')).toEqual({ section: 'playback', focus: 'sources.autoPlay' });
     expect(entryOf('sources.autoPlay')?.section).toBe('playback');
+    expect(resolveSection('audio')).toEqual({ section: 'languages', focus: 'playback.rememberVolume' });
+    expect(entryOf('playback.rememberVolume')?.section).toBe('languages');
     // No section named, or one that never existed: the first section.
     expect(resolveSection(undefined).section).toBe(SECTIONS[0].id);
     expect(resolveSection('nonsense').section).toBe(SECTIONS[0].id);
@@ -86,8 +96,8 @@ describe('resetting a section', () => {
     const plan = planReset(now, DEFAULT_SETTINGS, sectionPaths('playback'))!;
     expect([...plan.changed].sort()).toEqual(['playback.autoPlayNext', 'playback.seekStepSec', 'sources.autoPlay', 'sources.regex']);
     expect(plan.apply).toEqual({ playback: { autoPlayNext: true, seekStepSec: 10 }, sources: { autoPlay: 'binge', regex: '' } });
-    // Remembering the volume is on the Audio page, so Playback's reset leaves it alone.
-    expect(sectionPaths('audio')).toContain('playback.rememberVolume');
+    // Remembering the volume is on the Audio & subtitles page, so Playback's reset leaves it alone.
+    expect(sectionPaths('languages')).toContain('playback.rememberVolume');
     expect(plan.apply.playback).not.toHaveProperty('rememberVolume');
   });
 

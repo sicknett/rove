@@ -1,0 +1,12 @@
+/* A trailer played from IMDb's file (media/TrailerVideo) instead of YouTube's frame. YouTube's
+   frame is drawn larger than the picture, so its title, buttons and logo fall outside it; a plain
+   video has none, so it fills the picture exactly, cropped to it like the art under it. */
+.preview > video.preview__trailer { width: var(--pw); height: var(--ph); object-fit: cover; }
+video.hero__trailer { width: 100%; height: 100%; object-fit: cover; }
+/* Black bars baked into the file (a 2.39:1 film in a 16:9 file) are drawn outside the picture:
+   TrailerVideo measures them and sets the zoom (`barZoom`). */
+video.trailer-file { background: transparent; scale: var(--trailer-zoom, 1); }
+/* A file whose bars cannot be measured (IMDb's newer files): a preview draws it a little larger, as
+   it did YouTube's frame, which takes 2:1 bars away whole and most of a 2.39:1 film's. The
+   banner, wider than 16:9, crops them already. */
+.preview > video.trailer-file--unmeasured { scale: 1.15; }

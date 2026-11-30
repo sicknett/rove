@@ -13,7 +13,7 @@ export function ProfilesSection() {
     <>
       <Group
         id="profiles.list"
-        note="Each profile has its own Home layout, watch history, tracker sign-in, collections, and playback, subtitle, audio and appearance settings. Addons, media servers, the AI assistant and the TMDB key are shared by all of them."
+        note="Each profile has its own history, Home and settings. Addons, servers and keys are shared."
       >
         {profiles.map((p) => (
           <div key={p.id} className="profile-row">
@@ -22,7 +22,7 @@ export function ProfilesSection() {
               <span className="profile-row__name">
                 {p.name} {p.id === activeId && <span className="tag">This profile</span>}
               </span>
-              <span className="profile-row__sub">{[p.kids ? 'Kids profile' : null, p.pin ? 'Locked with a PIN' : 'No PIN'].filter(Boolean).join(' · ')}</span>
+              <span className="profile-row__sub">{[p.kids ? 'Kids' : null, p.pin ? 'PIN' : null].filter(Boolean).join(' · ')}</span>
             </div>
             <Button variant="ghost" size="sm" aria-label={`Edit ${p.name}`} onClick={() => setEditing(p)}>
               Edit
@@ -30,15 +30,15 @@ export function ProfilesSection() {
           </div>
         ))}
         <div className="s-row s-row--actions">
-          {profiles.length >= MAX_PROFILES && <span className="s-row__hint">{MAX_PROFILES} profiles is the most ROVE keeps. Delete one to add another.</span>}
+          {profiles.length >= MAX_PROFILES && <span className="s-row__hint">{MAX_PROFILES} profiles at most.</span>}
           <Button variant="secondary" icon={<Plus size={16} />} disabled={profiles.length >= MAX_PROFILES} onClick={() => setEditing('new')}>
             Add a profile
           </Button>
         </div>
       </Group>
-      <Group title="Starting ROVE">
+      <Group title="Starting">
         <SettingRow id="profiles.autoOpenLast">
-          <Switch checked={autoOpenLast} onChange={setAutoOpenLast} label="Open the last profile when ROVE starts" />
+          <Switch checked={autoOpenLast} onChange={setAutoOpenLast} label="Open last profile" />
         </SettingRow>
       </Group>
       {editing && <ProfileEditor profile={editing === 'new' ? null : editing} onClose={() => setEditing(null)} />}

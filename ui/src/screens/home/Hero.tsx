@@ -8,7 +8,8 @@ import { asMediaType, useTmdb } from '../../data/hooks';
 import { useSettings } from '../../state/settings';
 import { toggleWatchlist, useInWatchlist } from '../../library/watchlist';
 import { playTitle } from '../../player/launch';
-import { TrailerFrame, useSoloTrailer, type TrailerSound } from '../../media/TrailerFrame';
+import { TrailerFrame, useImdbTrailer, useSoloTrailer, type TrailerSound } from '../../media/TrailerFrame';
+import { imdbIdOf } from '../../meta/imdbTrailer';
 import { heroCast, initials } from './heroCast';
 import './hero.css';
 
@@ -154,6 +155,12 @@ function HeroSlide({ meta, active, near, live, hovered, onTrailer, onTrailerDue,
   const [played, setPlayed] = useState(false);
   const timer = useRef<number | undefined>(undefined);
   const trailerId = tmdb.data?.trailer;
+  // IMDb's own file of the trailer comes first (TrailerFrame), YouTube's when IMDb has none. Asked
+  // for the title on show while it shows, so the answer is in before its trailer is due.
+  const imdbOn = useSettings((s) => s.settings.appearance.trailerSource) !== 'youtube';
+  const imdbId = imdbOn ? imdbIdOf(meta.id, tmdb.data?.details?.external_ids?.imdb_id) : undefined;
+  const imdbTrailer = useImdbTrailer(active ? imdbId : undefined, 'banner');
+  const hasTrailer = !!trailerId || !!imdbTrailer;
   // A poster's hover preview is playing its own trailer: the banner's waits, as when out of sight.
   const waiting = useSoloTrailer() || !live;
 
@@ -165,7 +172,7 @@ function HeroSlide({ meta, active, near, live, hovered, onTrailer, onTrailerDue,
   // the banner, as Settings says. It stops when the banner is left, scrolled away or covered.
   useEffect(() => {
     window.clearTimeout(timer.current);
-    const allowed = active && trailersOn && !!trailerId && (start === 'auto' ? !played : hovered);
+    const allowed = active && trailersOn && hasTrailer && (start === 'auto' ? !played : hovered);
     if (!allowed) {
       setShowTrailer(false);
       setPlaying(false);
@@ -176,7 +183,7 @@ function HeroSlide({ meta, active, near, live, hovered, onTrailer, onTrailerDue,
     if (showTrailer || !live) return;
     timer.current = window.setTimeout(() => setShowTrailer(true), start === 'auto' ? TRAILER_AUTO_MS : TRAILER_HOVER_MS);
     return () => window.clearTimeout(timer.current);
-  }, [active, live, hovered, trailersOn, trailerId, start, played, showTrailer]);
+  }, [active, live, hovered, trailersOn, hasTrailer, start, played, showTrailer]);
 
   // The banner waits for a trailer that is loading or playing.
   useEffect(() => {
@@ -186,7 +193,7 @@ function HeroSlide({ meta, active, near, live, hovered, onTrailer, onTrailerDue,
   }, [active, showTrailer, onTrailer]);
 
   // And knows when one is about to start by itself.
-  const due = active && trailersOn && !!trailerId && start === 'auto' && !played;
+  const due = active && trailersOn && hasTrailer && start === 'auto' && !played;
   useEffect(() => {
     if (!active) return;
     onTrailerDue(due);
@@ -207,10 +214,12 @@ function HeroSlide({ meta, active, near, live, hovered, onTrailer, onTrailerDue,
   return (
     <div className={`hero__slide ${active ? 'is-active' : ''} ${playing && !waiting ? 'is-playing' : ''}`} aria-hidden={!active} inert={!active}>
       {near && <Img src={background} alt="" className="hero__backdrop" loading="eager" />}
-      {active && showTrailer && trailerId && (
+      {active && showTrailer && hasTrailer && (
         // The shared frame gives up on a trailer that never starts (onEnded), and the banner moves along.
         <TrailerFrame
           id={trailerId}
+          imdbId={imdbId}
+          size="banner"
           name={meta.name}
           paused={waiting}
           className="hero__trailer"

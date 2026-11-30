@@ -39,7 +39,7 @@ const SHAPE_HINT: Record<string, string> = {
 function builtIn(def: RowDef): string {
   if (def.kind === 'catalog') return 'This row comes from an addon or media server. It can be hidden; it goes away for good when its addon does.';
   if (def.kind === 'for-you') return 'This row is there while an assistant is connected. It can be hidden.';
-  if (def.kind === 'smart') return 'This row is made by ROVE from what you watch. It can be hidden; Settings → Home layout switches all of them off together.';
+  if (def.kind === 'smart') return 'This row is made by ROVE from what you watch. It can be hidden; Settings → Home switches all of them off together.';
   return 'This row is part of ROVE. It can be hidden.';
 }
 

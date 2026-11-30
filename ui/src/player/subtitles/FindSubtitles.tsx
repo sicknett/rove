@@ -138,10 +138,10 @@ export function FindSubtitles({ onBack }: { onBack: () => void }) {
         <span>Find subtitles</span>
       </button>
 
-      {!sources.length && <p className="menu__empty">Every subtitle source is switched off. Turn one on in Settings → Subtitles &amp; languages.</p>}
+      {!sources.length && <p className="menu__empty">Every subtitle source is switched off. Turn one on in Settings → Audio &amp; subtitles.</p>}
       {!!sources.length && outcome && !outcome.asked.length && (
         <p className="menu__empty">
-          {names(outcome.notSetUp)} {outcome.notSetUp.length === 1 ? 'is' : 'are'} not set up yet. Add {outcome.notSetUp.length === 1 ? 'it' : 'them'} in Settings → Subtitles &amp; languages → Subtitle sources.
+          {names(outcome.notSetUp)} {outcome.notSetUp.length === 1 ? 'is' : 'are'} not set up yet. Add {outcome.notSetUp.length === 1 ? 'it' : 'them'} in Settings → Audio &amp; subtitles → Subtitle search.
         </p>
       )}
       {!outcome && !failed && !!sources.length && (

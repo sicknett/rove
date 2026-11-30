@@ -36,7 +36,7 @@ export interface TrackingExport {
 }
 
 export const EXPORT_ABOUT: TrackingExport['about'] = {
-  file: 'A copy of one ROVE profile’s tracking data, made by Settings → Data → Export my tracking data. It holds no API keys, sign-ins or addon links.',
+  file: 'A copy of one ROVE profile’s tracking data, made by Settings → Data → Export tracking data. It holds no API keys, sign-ins or addon links.',
   ids: 'Every title has "id" (an IMDb id such as tt0903747 when ROVE knows it, otherwise tmdb:<number>), "type" (movie or series) and, when known, "tmdb" (its TMDB number), "name" and "year". Times are ISO 8601 in UTC; null means the time is not known.',
   watched: 'Everything marked watched: one entry per film and per episode ("season" and "episode"), with when it was last watched and, when it was watched more than once, how many times ("plays").',
   resume: 'Titles stopped partway: where to carry on, in seconds, and the length of the video. "estimated": true means a tracker gave only a percentage, so the seconds are approximate.',

@@ -2,7 +2,7 @@
 // and under each heading what is in effect right now.
 
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
-import { Captions, CircleUser, Database, Info, LayoutGrid, Palette, PlayCircle, Puzzle, RotateCcw, Search, Server, Tags, Users, Volume2, X, type LucideIcon } from 'lucide-react';
+import { Captions, CircleUser, Database, Info, LayoutGrid, Palette, PlayCircle, Puzzle, RotateCcw, Search, Server, SlidersHorizontal, Tags, Tv, Users, X, type LucideIcon } from 'lucide-react';
 import { useNav, useScreen } from '../../nav/router';
 import { useHomeLayout } from '../../state/homeLayout';
 import { useProfiles } from '../../state/profiles';
@@ -13,11 +13,12 @@ import { AboutSection } from './about';
 import { AccountsSection } from './accounts';
 import { AddonsSection } from './addons';
 import { AppearanceSection } from './appearance';
-import { AudioSection } from './audio';
 import { entryOf, resolveSection, SECTION_GROUPS, sectionInfo, sectionPaths, type SectionId, type SectionInfo } from './catalog';
 import { DataSection } from './data';
 import { count } from './format';
+import { GeneralSection } from './general';
 import { HomeSection } from './home';
+import { LiveTvSection } from './livetv';
 import { MetadataSection } from './metadata';
 import { SettingsNavContext, type FocusTarget } from './parts';
 import { PlaybackSection } from './playback';
@@ -27,26 +28,12 @@ import { searchSettings, type SearchResult } from './search';
 import { ServersSection } from './servers';
 import { useSectionStatuses, type SectionStatus } from './status';
 import { SubtitlesSection } from './subtitles';
-import { LiveTvSection } from './livetv';
-import { Tv } from 'lucide-react';
-import { SlidersHorizontal } from 'lucide-react';
-import { GeneralSection } from './general';
-import { HomeRowOptions } from './homeRows';
+import './settings.css';
 
 const PAGES: Record<SectionId, { icon: LucideIcon; render: () => React.ReactNode }> = {
   playback: { icon: PlayCircle, render: () => <PlaybackSection /> },
   languages: { icon: Captions, render: () => <SubtitlesSection /> },
-  audio: { icon: Volume2, render: () => <AudioSection /> },
-  // The rows that come from what the profile watches have their own groups (homeRows.tsx), above the banner's.
-  home: {
-    icon: LayoutGrid,
-    render: () => (
-      <>
-        <HomeRowOptions />
-        <HomeSection />
-      </>
-    ),
-  },
+  home: { icon: LayoutGrid, render: () => <HomeSection /> },
   appearance: { icon: Palette, render: () => <AppearanceSection /> },
   general: { icon: SlidersHorizontal, render: () => <GeneralSection /> },
   addons: { icon: Puzzle, render: () => <AddonsSection /> },
@@ -267,7 +254,7 @@ function SectionHead({ info, status }: { info: SectionInfo; status?: SectionStat
   const activeId = useProfiles((s) => s.activeId);
   const openProfile = profiles.find((p) => p.id === activeId);
   // Only worth saying once there is more than one profile to tell apart.
-  const scope = profiles.length < 2 ? null : info.scope === 'profile' ? `These are ${openProfile?.name ?? 'this profile'}’s own; other profiles keep theirs.` : info.scope === 'shared' ? 'Shared by every profile.' : null;
+  const scope = profiles.length < 2 ? null : info.scope === 'profile' ? `For ${openProfile?.name ?? 'this profile'} only.` : info.scope === 'shared' ? 'Shared by every profile.' : null;
   return (
     <header className="settings__head">
       <div className="settings__head-text">

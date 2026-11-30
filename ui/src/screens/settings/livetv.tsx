@@ -1,6 +1,6 @@
 // Settings → Live TV: the TV providers (shared by every profile) and how Live TV behaves for this
-// profile: where it opens, how often channel lists and guides are read again, the buffer before
-// a channel plays, and the frame-rate read-out for a channel that stutters.
+// profile: where it opens, channel names, the buffer before a channel plays, the frame-rate
+// read-out for a channel that stutters, and how often channel lists and guides are read again.
 
 import { useEffect, useState } from 'react';
 import { ArrowDown, ArrowUp, CalendarClock, Pencil, Plus, RefreshCw, Trash2 } from 'lucide-react';
@@ -33,7 +33,7 @@ const GUIDE_HOURS = [
   { value: 0, label: 'Only when I ask' },
 ];
 const BUFFERS = [
-  { value: 0, label: 'As soon as possible' },
+  { value: 0, label: 'None' },
   { value: 1, label: '1 second' },
   { value: 2, label: '2 seconds' },
   { value: 4, label: '4 seconds' },
@@ -83,7 +83,7 @@ export function LiveTvSection() {
 
   return (
     <>
-      <Group id="livetv.providers" title="Providers" note="Providers are shared by every profile on this PC. Favourites, groups, hidden channels and names are each profile’s own.">
+      <Group id="livetv.providers" title="Providers" note="Shared by every profile. Favourites and channel names are each profile’s own.">
         <div className="s-row s-row--actions">
           <Button variant="primary" size="sm" icon={<Plus size={15} />} onClick={() => setAdding(true)}>
             Add a provider
@@ -97,30 +97,39 @@ export function LiveTvSection() {
         {providers.map((p, i) => (
           <ProviderRow key={p.id} p={p} index={i} total={providers.length} busy={busy[p.id]} onEdit={() => setEditing(p)} onRemove={() => setRemoving(p)} />
         ))}
-        {loaded && !providers.length && <p className="s-empty">No TV provider yet. Add the M3U playlist address or the Xtream sign-in your provider gave you.</p>}
+        {loaded && !providers.length && <p className="s-empty">No provider yet. Add an M3U playlist or an Xtream sign-in.</p>}
       </Group>
 
-      <Group title="Opening">
+      <Group title="Channels">
         <SettingRow id="live.openTo">
           <Select
-            label="Live TV opens on"
+            label="Opens on"
             value={s.openTo}
             onChange={(v) => set('live', { openTo: v })}
             options={[
-              { value: 'last', label: 'The list open last time' },
+              { value: 'last', label: 'Last list' },
               { value: 'favorites', label: 'Favourites' },
               { value: 'recent', label: 'Recently watched' },
             ]}
           />
         </SettingRow>
+        <SettingRow id="live.stripPrefixes">
+          <Switch checked={s.stripPrefixes} onChange={(v) => set('live', { stripPrefixes: v })} label="Hide country prefixes" />
+        </SettingRow>
+        <SettingRow id="live.bufferSec">
+          <Select label="Buffer" value={s.bufferSec} onChange={(v) => set('live', { bufferSec: v })} options={withValue(BUFFERS, s.bufferSec, 'seconds')} />
+        </SettingRow>
+        <SettingRow id="live.showFps">
+          <Switch checked={s.showFps} onChange={(v) => set('live', { showFps: v })} label="Frame rate overlay" />
+        </SettingRow>
       </Group>
 
-      <Group title="Keeping up to date">
+      <Group title="Updates" note="Lists and guides are read only while Live TV is open.">
         <SettingRow id="live.channelRefreshHours">
-          <Select label="Read channel lists again" value={s.channelRefreshHours} onChange={(v) => set('live', { channelRefreshHours: v })} options={withValue(CHANNEL_HOURS, s.channelRefreshHours, 'hours')} />
+          <Select label="Channel lists" value={s.channelRefreshHours} onChange={(v) => set('live', { channelRefreshHours: v })} options={withValue(CHANNEL_HOURS, s.channelRefreshHours, 'hours')} />
         </SettingRow>
         <SettingRow id="live.guideRefreshHours">
-          <Select label="Read guides again" value={s.guideRefreshHours} onChange={(v) => set('live', { guideRefreshHours: v })} options={withValue(GUIDE_HOURS, s.guideRefreshHours, 'hours')} />
+          <Select label="Guides" value={s.guideRefreshHours} onChange={(v) => set('live', { guideRefreshHours: v })} options={withValue(GUIDE_HOURS, s.guideRefreshHours, 'hours')} />
         </SettingRow>
         <SettingRow id="livetv.refreshNow">
           <Button variant="secondary" size="sm" icon={<RefreshCw size={15} />} disabled={!providers.length} onClick={() => void readAll('channels')}>
@@ -141,21 +150,6 @@ export function LiveTvSection() {
               Clear guides
             </Button>
           </Anchor>
-        </SettingRow>
-      </Group>
-
-      <Group title="Channel names">
-        <SettingRow id="live.stripPrefixes">
-          <Switch checked={s.stripPrefixes} onChange={(v) => set('live', { stripPrefixes: v })} label="Leave out country prefixes" />
-        </SettingRow>
-      </Group>
-
-      <Group title="Watching">
-        <SettingRow id="live.bufferSec">
-          <Select label="Buffer before a channel plays" value={s.bufferSec} onChange={(v) => set('live', { bufferSec: v })} options={withValue(BUFFERS, s.bufferSec, 'seconds')} />
-        </SettingRow>
-        <SettingRow id="live.showFps">
-          <Switch checked={s.showFps} onChange={(v) => set('live', { showFps: v })} label="Show the frame rate over a channel" />
         </SettingRow>
       </Group>
 

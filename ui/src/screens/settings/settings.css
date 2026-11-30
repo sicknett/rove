@@ -1,0 +1,29 @@
+/* Settings, the whole screen: what keeps every page the same. Rows are flat on the page with a
+   line between them; lists inside a row are lines too, never boxes inside the row. */
+
+/* A small action under a list (Show all, Reset the order), left-aligned under it. */
+.s-foot,
+.settings .rating-list__foot { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+
+/* Lists inside a row (source order, rating sources, subtitle sources): lines, not filled boxes. */
+.settings .source-list { gap: 0; }
+.settings .source-list__item { border-radius: 0; background: none; border-bottom: 1px solid var(--line); }
+.settings .source-list__item:last-child { border-bottom: 0; }
+
+/* The lists of rows (navigation entries, rows on Home) in Settings: lines on the page, not tiles.
+   A row being dragged or just moved still lifts and lights up as it does on Home. */
+.settings .hedit__list { gap: 0; }
+.settings .hrow:not([data-lifted]):not(.is-flash) { border-radius: 8px; background: transparent; box-shadow: inset 0 -1px 0 var(--line); }
+.settings .hrow:not([data-lifted]):not(.is-flash):hover { background: rgba(255, 255, 255, 0.03); }
+.settings .hrow:not([data-lifted]):not(.is-flash):focus-within { box-shadow: inset 0 0 0 1px var(--line-2); }
+.settings .hrow:last-child:not([data-lifted]):not(.is-flash) { box-shadow: none; }
+.s-stack { display: grid; gap: 4px; width: 100%; }
+/* The rows editor's bar sticks under the title bar and is pulled up into the space above it:
+   leave that much room, so the note of the group before it is not covered. */
+.settings [data-setting='home.rows'] { padding-top: var(--titlebar-h); }
+
+/* Group notes and hints read as quiet, short lines under their group. */
+.settings .s-group__note { margin-top: 8px; }
+
+/* Long pages scan quickly: a little less air between groups. */
+.settings .s-group { margin-bottom: 30px; }

@@ -18,7 +18,7 @@ import { SERVER_KIND_NAMES, type MediaServer, type NewServer, type ServerKind, t
 import { useCollections } from '../../state/collections';
 import { useProfiles, type Profile } from '../../state/profiles';
 import { useSettings } from '../../state/settings';
-import { Button, Segmented, Switch, TextField } from '../../ui/controls';
+import { Button, Select, Switch, TextField } from '../../ui/controls';
 import { toast } from '../../ui/toast';
 import { ago, count, hostOf } from './format';
 import { Group, SettingRow } from './parts';
@@ -72,11 +72,11 @@ export function ServersSection() {
       <Group
         id="servers.list"
         title="Your servers"
-        note="Titles on your servers show up on Home, in Search and as sources next to your addons, so the same movie or episode is one title whether it comes from a server or an addon. ROVE plays the original file directly. Sign-ins are stored encrypted for your Windows account."
+        note="Server titles play alongside your addons. Sign-ins are stored encrypted."
       >
-        {servers.length === 0 && <SettingRow label="No servers yet" hint="Add a Jellyfin, Emby, Silo or Plex server below." />}
+        {servers.length === 0 && <SettingRow label="No servers yet" hint="Add one below." />}
         {servers.length > 0 && (
-          <SettingRow id="servers.status" hint={`Each address of each server is asked whether it answers when this page opens and when you press Refresh. ${lastChecked ? `Last asked ${ago(lastChecked)}.` : 'Not asked yet.'}`}>
+          <SettingRow id="servers.status" hint={lastChecked ? `Checked ${ago(lastChecked)}.` : 'Not checked yet.'}>
             <Button variant="secondary" icon={<RefreshCw size={16} className={checking ? 'spin' : ''} />} disabled={checking} onClick={() => void checkAll(true)}>
               Refresh
             </Button>
@@ -260,7 +260,7 @@ function EditServer({ server, refused }: { server: MediaServer; refused: boolean
 
   return (
     <div className="srv-edit">
-      <SettingRow label={plex ? 'Name' : 'Name and addresses'} hint={error ?? (plex ? 'The name ROVE shows for this server.' : 'The name ROVE shows, and where the server is. The local address is tried first each time ROVE starts; the remote one is used when it does not answer.')} stacked>
+      <SettingRow label={plex ? 'Name' : 'Name and addresses'} hint={error ?? (plex ? undefined : 'The local address is tried first.')} stacked>
         <div className="inline-form inline-form--wrap">
           <TextField value={name} onChange={setName} placeholder="Name" aria-label="Server name" />
           {!plex && <TextField value={local} onChange={setLocal} placeholder="Local address, http://192.168.1.20:8096" aria-label="Local address" />}
@@ -271,20 +271,20 @@ function EditServer({ server, refused }: { server: MediaServer; refused: boolean
         </div>
       </SettingRow>
       {plex && (
-        <SettingRow label="Addresses" hint={`Plex lists them: ${count(counts.local, 'local address', 'local addresses')}, ${counts.remote} remote, ${counts.relay} through Plex’s relay. A server’s addresses change when it or its router restarts.`}>
+        <SettingRow label="Addresses" hint={`From Plex: ${counts.local} local, ${counts.remote} remote, ${counts.relay} relay.`}>
           <Button variant="secondary" busy={busy} onClick={() => void askPlex()}>
             Ask Plex again
           </Button>
         </SettingRow>
       )}
-      <SettingRow label="Track only with my tracking service" hint="ROVE then leaves this server’s own watched marks and resume points alone: its Continue row and its progress bars are not shown, and what you play is not reported to it.">
-        <Switch checked={!!server.trackOnly} onChange={(v) => store.update(server.id, { trackOnly: v })} label={`Track only with my tracking service on ${server.name}`} />
+      <SettingRow label="Track with my tracker only" hint="What you play is not reported to the server.">
+        <Switch checked={!!server.trackOnly} onChange={(v) => store.update(server.id, { trackOnly: v })} label={`Track with my tracker only on ${server.name}`} />
       </SettingRow>
-      <SettingRow label="Its own row on Home" hint="One row with this server’s libraries, collections and playlists as tiles, in the server’s order. Edit Home moves, renames or hides it like any row.">
+      <SettingRow label="Row on Home" hint="Its libraries and collections as one row.">
         <Switch checked={!!server.homeRow && hasRow} onChange={(v) => void setRow(v)} label={`A row on Home for ${server.name}`} />
       </SettingRow>
       {profiles.length > 1 && (
-        <SettingRow label="Profiles that use this sign-in" hint="None ticked means every profile. To give each profile its own account on this server, sign in once per account and tick who uses which." stacked>
+        <SettingRow label="Profiles" hint="None ticked means every profile." stacked>
           <div className="chips">
             {profiles.map((p) => {
               const on = (server.profiles ?? []).includes(p.id);
@@ -331,7 +331,7 @@ function PasswordAgain({ server, refused }: { server: MediaServer; refused: bool
       setBusy(false);
     }
   };
-  const hint = error ?? (refused ? 'The server no longer takes the saved sign-in. Sign in again to keep using it.' : server.connect ? 'With the server’s own username and password. Or add it again through Emby Connect below: it takes this server’s place.' : 'For a changed password, or to use another account on this server.');
+  const hint = error ?? (refused ? 'The saved sign-in no longer works.' : undefined);
   return (
     <SettingRow label="Sign in again" hint={hint} stacked>
       <div className="inline-form inline-form--wrap">
@@ -373,7 +373,7 @@ function usePlexPin() {
 
 function PlexWaiting({ pin, onCancel }: { pin: PlexPin; onCancel: () => void }) {
   return (
-    <SettingRow label="Approve ROVE in your browser" hint="Plex opened in your browser. Sign in there and allow ROVE; this carries on by itself. Your Plex password never passes through ROVE." stacked>
+    <SettingRow label="Approve ROVE in your browser" hint="This carries on by itself once you allow it." stacked>
       <div className="device-code">
         <Button variant="secondary" icon={<ExternalLink size={16} />} onClick={() => send({ t: 'open-external', url: pin.authUrl })}>
           Open Plex again
@@ -411,7 +411,7 @@ function PlexAgain({ server, refused }: { server: MediaServer; refused: boolean 
   };
   if (pin) return <PlexWaiting pin={pin} onCancel={cancel} />;
   return (
-    <SettingRow label="Sign in again" hint={error ?? (refused ? 'The server no longer takes the saved sign-in. Sign in with Plex again to keep using it.' : 'For another Plex account, or after Plex signed this PC out.')}>
+    <SettingRow label="Sign in again" hint={error ?? (refused ? 'The saved sign-in no longer works.' : undefined)}>
       <Button variant={refused ? 'primary' : 'secondary'} busy={busy} onClick={() => void signIn()}>
         Sign in with Plex
       </Button>
@@ -436,29 +436,30 @@ function LibraryGroup() {
     if (patch.badge || patch.onlyMine || patch.artwork) void ensureLibraryIndexes();
   };
   const index = useMemo(() => {
-    if (!inUse.length) return 'No server is switched on.';
+    if (!inUse.length) return null;
     if (inUse.some((s) => reading[s.id])) return 'Reading your libraries…';
     const known = inUse.map((s) => info[s.id]).filter((x): x is IndexInfo => !!x);
-    if (!known.length) return 'Your libraries have not been read yet. They are read once one of these is switched on, and then again when that is more than six hours old.';
+    if (!known.length) return null;
     // Counted per server (under each server's Edit): a title on two servers is one title here.
-    return `${known.length === inUse.length ? (inUse.length === 1 ? 'Your library has' : 'Your libraries have') : `${known.length} of your ${inUse.length} libraries have`} been read, last ${ago(Math.min(...known.map((x) => x.at)))}. Read again when that is more than six hours old and one of these is on.`;
+    return `Libraries read ${ago(Math.min(...known.map((x) => x.at)))}.`;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [inUse.map((s) => s.id).join(','), info, reading]);
   const none = inUse.length ? null : 'Switch a server on first.';
+  const note = [profiles.length > 1 ? `For ${open?.name ?? 'this profile'} only.` : null, index].filter(Boolean).join(' ');
 
   return (
-    <Group title="Library" note={`${profiles.length > 1 ? `These are ${open?.name ?? 'this profile'}’s own; other profiles keep theirs. ` : ''}${index}`}>
+    <Group title="Library" note={note || undefined}>
       <SettingRow id="servers.search">
-        <Switch checked={lib.search} onChange={(v) => change({ search: v })} label="Search media servers" />
+        <Switch checked={lib.search} onChange={(v) => change({ search: v })} label="Search servers" />
       </SettingRow>
       <SettingRow id="servers.badge" disabled={none}>
-        <Switch checked={lib.badge} onChange={(v) => change({ badge: v })} label="Mark titles that are on a server" />
+        <Switch checked={lib.badge} onChange={(v) => change({ badge: v })} label="Mark owned titles" />
       </SettingRow>
       <SettingRow id="servers.onlyMine" disabled={none}>
-        <Switch checked={lib.onlyMine} onChange={(v) => change({ onlyMine: v })} label="Only show my servers’ content" />
+        <Switch checked={lib.onlyMine} onChange={(v) => change({ onlyMine: v })} label="Only my servers" />
       </SettingRow>
       <SettingRow id="servers.artwork" disabled={none}>
-        <Switch checked={lib.artwork} onChange={(v) => change({ artwork: v })} label="Use the server’s artwork" />
+        <Switch checked={lib.artwork} onChange={(v) => change({ artwork: v })} label="Server artwork" />
       </SettingRow>
     </Group>
   );
@@ -476,14 +477,6 @@ const WAYS: { value: Way; label: string }[] = [
   { value: 'plex', label: 'Plex' },
 ];
 
-const WAY_HINTS: Record<Way, string> = {
-  jellyfin: 'By address: sign in with your username and password, or Quick Connect where the server has it on.',
-  emby: 'By address: sign in with your username and password on that server.',
-  connect: 'With your Emby Connect account: ROVE lists the servers linked to it, with their addresses.',
-  silo: 'Silo servers speak the same language as Jellyfin.',
-  plex: 'With your Plex account: ROVE lists the servers it can see, with every address of each.',
-};
-
 function AddServer() {
   const [way, setWay] = useState<Way>('jellyfin');
   const [trackOnly, setTrackOnly] = useState(false);
@@ -493,14 +486,14 @@ function AddServer() {
   const options: AddOptions = { trackOnly, onlyMe: onlyMe && profiles.length > 1 };
   return (
     <Group id="servers.add" title="Add a server">
-      <SettingRow label="Server type" hint={WAY_HINTS[way]} stacked>
-        <Segmented label="Server type" value={way} onChange={setWay} options={WAYS} />
+      <SettingRow label="Server type">
+        <Select label="Server type" value={way} onChange={setWay} options={WAYS} />
       </SettingRow>
       <SettingRow id="servers.trackOnly">
-        <Switch checked={trackOnly} onChange={setTrackOnly} label="Track only with my tracking service" />
+        <Switch checked={trackOnly} onChange={setTrackOnly} label="Track with my tracker only" />
       </SettingRow>
       {profiles.length > 1 && (
-        <SettingRow label={`Only for ${open?.name ?? 'this profile'}`} hint="Other profiles then do not see the server you add, and can sign in to it with accounts of their own.">
+        <SettingRow label={`Only for ${open?.name ?? 'this profile'}`} hint="Other profiles do not see it.">
           <Switch checked={onlyMe} onChange={setOnlyMe} label="Only for this profile" />
         </SettingRow>
       )}
@@ -598,7 +591,7 @@ function AddressSignIn({ kind, options }: { kind: ServerKind; options: AddOption
 
   if (!info)
     return (
-      <SettingRow label="Server address" hint={error ?? 'The address on your home network, for example http://192.168.1.20:8096, and if the server can be reached from outside, that address too. One of the two is enough.'} stacked>
+      <SettingRow label="Server address" hint={error ?? 'Local, remote, or both. One is enough.'} stacked>
         <div className="inline-form inline-form--wrap">
           <TextField value={local} onChange={setLocal} placeholder="Local address, http://192.168.1.20:8096" aria-label="Local address" onKeyDown={(e) => e.key === 'Enter' && void check()} />
           <TextField value={remote} onChange={setRemote} placeholder="Remote address (optional), https://media.example.com" aria-label="Remote address" onKeyDown={(e) => e.key === 'Enter' && void check()} />
@@ -611,7 +604,7 @@ function AddressSignIn({ kind, options }: { kind: ServerKind; options: AddOption
 
   if (qc)
     return (
-      <SettingRow label={`Enter this code in ${info.name}`} hint="In the server's web app: your profile → Quick Connect. ROVE carries on by itself once you approve it." stacked>
+      <SettingRow label={`Enter this code in ${info.name}`} hint="In the server’s web app: your profile → Quick Connect." stacked>
         <div className="device-code">
           <span className="device-code__value">{qc.code}</span>
           <Button variant="secondary" icon={<Copy size={16} />} onClick={() => void navigator.clipboard?.writeText(qc.code).then(() => toast.success('Code copied'))}>
@@ -638,7 +631,7 @@ function AddressSignIn({ kind, options }: { kind: ServerKind; options: AddOption
     <>
       <SettingRow
         label={`${info.name} · ${SERVER_KIND_NAMES[info.kind]}${info.version ? ` ${info.version}` : ''}`}
-        hint={info.silent ? `Answered at ${hostOf(info.url)}. ${hostOf(info.silent)} did not answer from here; it is saved too, and used when the other one cannot be reached.` : `Answered at ${hostOf(info.url)}.`}
+        hint={info.silent ? `Answered at ${hostOf(info.url)}. ${hostOf(info.silent)} did not answer but is kept as a fallback.` : `Answered at ${hostOf(info.url)}.`}
       >
         <Button variant="ghost" onClick={() => setInfo(null)}>
           Change address
@@ -760,7 +753,7 @@ function PlexSignIn({ options }: { options: AddOptions }) {
     const known = (c: PlexServerChoice) => existing.some((s) => sameServer(s, { kind: 'plex', url: '', token: c.token, machineId: c.machineId, userId: account.id }));
     const n = choices.filter((c) => picked.has(c.machineId)).length;
     return (
-      <SettingRow label={account.name ? `${account.name}’s Plex servers` : 'Your Plex servers'} hint={error ?? 'Tick the ones to add. Each comes with every address Plex knows for it.'} stacked>
+      <SettingRow label={account.name ? `${account.name}’s Plex servers` : 'Your Plex servers'} hint={error ?? 'Tick the ones to add.'} stacked>
         <Picks
           items={choices}
           keyOf={(c) => c.machineId}
@@ -782,7 +775,7 @@ function PlexSignIn({ options }: { options: AddOptions }) {
   }
 
   return (
-    <SettingRow label="Sign in with Plex" hint={error ?? 'Your browser opens plex.tv to approve ROVE. No address to type, and your Plex password never passes through ROVE.'}>
+    <SettingRow label="Sign in with Plex" hint={error ?? 'You approve ROVE at plex.tv. Your password never passes through ROVE.'}>
       <Button variant="primary" busy={busy} onClick={() => void start()}>
         Sign in
       </Button>
@@ -844,7 +837,7 @@ function EmbyConnectSignIn({ options }: { options: AddOptions }) {
   if (account) {
     const n = choices.filter((c) => picked.has(c.systemId)).length;
     return (
-      <SettingRow label={account.name ? `${account.name}’s Emby servers` : 'Your Emby servers'} hint={error ?? 'Tick the ones to add. ROVE asks each for a sign-in of its own; your Emby Connect password is not kept.'} stacked>
+      <SettingRow label={account.name ? `${account.name}’s Emby servers` : 'Your Emby servers'} hint={error ?? 'Tick the ones to add. Your Emby Connect password is not kept.'} stacked>
         <Picks
           items={choices}
           keyOf={(c) => c.systemId}
@@ -866,7 +859,7 @@ function EmbyConnectSignIn({ options }: { options: AddOptions }) {
   }
 
   return (
-    <SettingRow label="Sign in to Emby Connect" hint={error ?? 'The name or email and the password of your Emby Connect account (not a server’s). They go to connect.emby.media only.'} stacked>
+    <SettingRow label="Sign in to Emby Connect" hint={error ?? 'Your Emby Connect account, sent to connect.emby.media only.'} stacked>
       <div className="inline-form inline-form--wrap">
         <TextField value={name} onChange={setName} placeholder="Emby Connect name or email" aria-label="Emby Connect name or email" />
         <TextField value={pass} onChange={setPass} placeholder="Password" aria-label="Emby Connect password" secret onKeyDown={(e) => e.key === 'Enter' && void signIn()} />

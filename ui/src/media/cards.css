@@ -1,6 +1,7 @@
-/* What Settings → Appearance changes about cards, and the badge on a Continue Watching card. The
-   cards themselves are drawn by styles.css (`.card`). Nothing here blurs, masks or filters, and
-   nothing is added to a card at rest beyond a class. */
+/* What Settings → Appearance changes about cards, the badge on a Continue Watching card, and the
+   parts of the hover preview that are not in styles.css. The cards themselves are drawn by
+   styles.css (`.card`). Nothing here blurs, masks or filters, and nothing is added to a card at
+   rest beyond a class. */
 
 /* ---------- Posters without a name, a year, or either under them ---------- */
 /* A card says how many lines its caption has when that is fewer than two (`card--lines-1`, and
@@ -18,6 +19,31 @@
 /* A caption's one line that is also the way to the title's page (a Continue Watching card with names off). */
 button.card__sub { display: block; max-width: 100%; text-align: left; }
 button.card__sub:hover { color: var(--accent-strong); }
+
+/* ---------- Hover previews (media/CardPreview) ---------- */
+/* Made a moment before the card opens, so its trailer is already loading: not seen, and not in
+   the pointer's way (its buttons included). It fades in as it opens. */
+.preview.is-warm, .preview.is-warm button { pointer-events: none; }
+.preview.is-warm { opacity: 0; animation: none; }
+/* The size of the picture the preview opens to: a poster's in a row, else what it floats at. */
+.preview { --pw: calc(var(--card-w) * 8 / 3); --ph: calc(var(--card-w) * 1.5); }
+/* The trailer's frame is taller than the picture by a band above and below it (a quarter of the
+   video's height each), which the player fills with black: YouTube's title along the top, its
+   "More videos", logo and captions along the foot all fall in those bands, outside the preview.
+   The video itself is a little larger than the picture, so its own edges are cut off too. */
+.preview > .preview__trailer { width: calc(var(--pw) * 1.15); height: calc(var(--ph) * 1.15 * 1.5); transition: opacity 400ms var(--ease-out); }
+/* Floating over its card (a grid, a wide card): from the card's picture to its open size and
+   place (--f0* to --f*, set when it is made). Only this one element moves; nothing around it does. */
+.preview.preview--float { background: var(--surface); right: auto; left: var(--f0x); top: var(--f0y); width: var(--f0w); height: var(--f0h); --pw: var(--fw); --ph: var(--fh); transition: left 340ms var(--ease-out), top 340ms var(--ease-out), width 340ms var(--ease-out), height 340ms var(--ease-out), opacity 300ms var(--ease-in-out), transform 260ms var(--ease-out); }
+/* Open, it takes the pointer (so moving onto it keeps it open) and passes a click on its picture to the card. */
+.preview.preview--float.is-open { left: var(--fx); top: var(--fy); width: var(--fw); height: var(--fh); pointer-events: auto; cursor: pointer; box-shadow: 0 18px 40px rgba(0, 0, 0, 0.45), 0 0 0 1.5px rgba(255, 255, 255, 0.22); }
+.preview.preview--float > .preview__art { top: 50%; left: 50%; width: var(--fw); height: var(--fh); margin: calc(var(--fh) / -2) 0 0 calc(var(--fw) / -2); }
+/* A wide card's preview is its own picture, growing with it. */
+.preview.preview--wide > .preview__art { top: 0; left: 0; width: 100%; height: 100%; margin: 0; }
+.row__scroller > .card.card--float, .card.card--float { z-index: 3; content-visibility: visible; }
+.row__viewport:has(.card--float.is-open) .row__arrow { opacity: 0; pointer-events: none; }
+.preview__progress { position: absolute; left: 0; right: 0; bottom: 0; }
+.preview__progress .progressline { border-radius: 0; }
 
 /* ---------- Continue Watching: episodes left, or the day the next one airs ---------- */
 .card__left { position: absolute; left: 8px; top: 8px; padding: 3px 8px; border-radius: 7px; background: rgba(8, 9, 10, 0.82); font-size: 11.5px; font-weight: 650; letter-spacing: 0.01em; line-height: 1.35; color: var(--ink); white-space: nowrap; pointer-events: none; }

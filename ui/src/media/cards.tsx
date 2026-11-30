@@ -13,7 +13,7 @@ import { useOnServer } from '../servers/library';
 import { canonicalNow } from '../tracking/idmap';
 import { formatTime } from '../format';
 import { playTitle } from '../player/launch';
-import { CardPreview, type PreviewState } from './CardPreview';
+import { CardPreview, type CardPreviewProps, type PreviewPhase } from './CardPreview';
 import { RowContext } from './Row';
 import { armPreview, disarmPreview, previewArt, previewsOn } from './preview';
 import { posterCaption } from './caption';
@@ -68,6 +68,58 @@ function useEpisodeBadge(title: CardTitle, continueKey: string | undefined, seas
   return airsAt !== undefined || (on && season !== undefined);
 }
 
+/** What the card hands its preview; the rest (the card, its row, where it is) `usePreview` knows. */
+type PreviewOf = Pick<CardPreviewProps, 'why' | 'art' | 'progress' | 'onPlay' | 'onOpen'>;
+
+/**
+ * A card's hover preview (CardPreview): the card's part of it. The pointer resting on the card's
+ * picture opens it (preview.ts says when); leaving the card, or pressing, closes it. Not for a
+ * touch, nor with a button held (a drag passing over), nor with previews off or motion reduced.
+ * Focus does not open it: that would fire all along a row being tabbed through.
+ *
+ * A card at rest pays two pieces of state for this and nothing else: no listener, no effect, no
+ * store. Everything else is in the preview, which only the card being looked at has.
+ */
+export function usePreview(title: CardTitle, kind: 'poster' | 'wide', warmArt?: string) {
+  const row = useContext(RowContext);
+  const root = useRef<HTMLDivElement>(null);
+  const [phase, setPhase] = useState<PreviewPhase>('closed');
+  // Where on the screen the pointer was when the preview opened: a row keeps the card under it.
+  const [openedAt, setOpenedAt] = useState(0);
+  const widens = !!row && kind === 'poster';
+  const arm = (e: React.PointerEvent<HTMLElement>) => {
+    if (phase === 'open' || e.pointerType === 'touch' || e.buttons || !previewsOn()) return;
+    armPreview(
+      e.currentTarget,
+      e.clientX,
+      (pointerX) => {
+        setOpenedAt(pointerX);
+        setPhase('open');
+      },
+      () => {
+        const art = warmArt ?? previewArt(title.background);
+        if (art) new Image().src = art;
+        setPhase((p) => (p === 'closed' ? 'warm' : p));
+      },
+      undefined,
+      () => setPhase((p) => (p === 'warm' ? 'closed' : p)),
+    );
+  };
+  const leave = () => {
+    disarmPreview();
+    setPhase((p) => (p === 'open' ? 'closing' : p));
+  };
+  const shown = phase === 'open' || phase === 'closing';
+  return {
+    /** For the card's own class: how it is drawn while its preview is out. */
+    className: !shown ? '' : widens ? ` card--preview${phase === 'open' ? ' is-expanded' : ''}` : ` card--float${phase === 'open' ? ' is-open' : ''}`,
+    card: { ref: root, onPointerLeave: leave },
+    frame: { onPointerEnter: arm, onPointerLeave: disarmPreview, onPointerDown: disarmPreview },
+    preview: (p: PreviewOf) =>
+      phase !== 'closed' && <CardPreview {...p} title={title} card={root} row={row} kind={kind} phase={phase} pointerX={openedAt} onState={setPhase} />,
+  };
+}
+
 interface PosterProps {
   title: CardTitle & { rating?: string | number };
   /** 0..1 */
@@ -94,16 +146,12 @@ interface PosterProps {
 }
 
 /**
- * A 2:3 poster with title below; watched tick and progress when known. In a row (media/Row) it
- * opens into a preview with the title's trailer when the pointer rests on it; in a grid, with
- * the setting off or with motion reduced, it does not.
+ * A 2:3 poster with title below; watched tick and progress when known. When the pointer rests on
+ * it, it opens into a preview with the title's trailer: in a row it widens in place, elsewhere (a
+ * grid) the preview floats over it (usePreview). Not with the setting off or motion reduced.
  */
 export const PosterCard = memo(function PosterCard({ title, progress, onPlay, subtitle, continueKey, season, episode, menuExtra, why, airsAt }: PosterProps) {
-  const row = useContext(RowContext);
-  const root = useRef<HTMLDivElement>(null);
-  const [preview, setPreview] = useState<PreviewState>('closed');
-  // Where on the screen the pointer was when the preview opened: the row keeps the card under it.
-  const [openedAt, setOpenedAt] = useState(0);
+  const preview = usePreview(title, 'poster');
   // History keeps a title under its IMDb id when that is known; a card may carry its `tmdb:` id.
   const watched = useHistory((s) => title.type === 'movie' && !!s.watched[canonicalNow(title.metaId, 'movie')]);
   const inList = useInWatchlist(title.metaId, title.type);
@@ -122,43 +170,13 @@ export const PosterCard = memo(function PosterCard({ title, progress, onPlay, su
   // What stands under the poster (caption.ts). With no line at all the card has no caption, and its row closes up (cards.css).
   const caption = posterCaption({ showTitles, showYear, name: title.name, year: title.year, subtitle, plays });
   const lines = caption.lines;
-  // The pointer has come onto the poster: it opens if it rests there (preview.ts). Not for a
-  // touch, nor with a button held (a drag passing over). Focus does not open it: that would
-  // fire all along a row being tabbed through.
-  const arm = (e: React.PointerEvent<HTMLElement>) => {
-    if (preview === 'open' || e.pointerType === 'touch' || e.buttons || !previewsOn()) return;
-    armPreview(
-      e.currentTarget,
-      e.clientX,
-      (pointerX) => {
-        setOpenedAt(pointerX);
-        setPreview('open');
-      },
-      () => {
-        const art = previewArt(title.background);
-        if (art) new Image().src = art;
-      },
-    );
-  };
-  const leave = () => {
-    disarmPreview();
-    if (preview === 'open') setPreview('closing');
-  };
   return (
     <div
-      ref={root}
-      className={`card card--poster${lines < 2 ? ` card--lines-${lines}` : ''}${preview !== 'closed' ? ' card--preview' : ''}${preview === 'open' ? ' is-expanded' : ''}`}
+      {...preview.card}
+      className={`card card--poster${lines < 2 ? ` card--lines-${lines}` : ''}${preview.className}`}
       onContextMenu={(e) => openContextMenu(e, [...titleMenu(title, { onPlay: waits ? undefined : onPlay, continueKey, season, episode }), ...(menuExtra?.() ?? [])])}
-      onPointerLeave={row ? leave : undefined}
     >
-      <button
-        className="card__frame"
-        onClick={plays ? onPlay : open}
-        aria-label={plays ? `Play ${title.name ?? ''} ${subtitle ?? ''}` : title.name}
-        onPointerEnter={row ? arm : undefined}
-        onPointerLeave={row ? disarmPreview : undefined}
-        onPointerDown={row ? disarmPreview : undefined}
-      >
+      <button className="card__frame" onClick={plays ? onPlay : open} aria-label={plays ? `Play ${title.name ?? ''} ${subtitle ?? ''}` : title.name} {...preview.frame}>
         <Img src={title.poster} alt="" className="card__img" fallback={<Monogram name={title.name} />} />
         <span className="card__shine" aria-hidden />
         {watched && (
@@ -180,10 +198,8 @@ export const PosterCard = memo(function PosterCard({ title, progress, onPlay, su
           </span>
         )}
       </button>
-      {/* Over the frame, not in it: it has buttons of its own. A click on the picture still reaches the frame. */}
-      {row && preview !== 'closed' && (
-        <CardPreview title={title} card={root} row={row} pointerX={openedAt} inList={inList} why={why} closing={preview === 'closing'} onPlay={onPlay ?? (() => void playTitle(title.type, title.metaId, title))} onState={setPreview} />
-      )}
+      {/* Over the frame, not in it: it has buttons of its own. In a row a click on the picture still reaches the frame; a floating one passes it on. */}
+      {preview.preview({ why, onPlay: waits ? undefined : (onPlay ?? (() => void playTitle(title.type, title.metaId, title))), onOpen: (plays && onPlay) || open })}
       {lines > 0 && (
         <div className="card__caption">
           {caption.name &&
@@ -227,9 +243,15 @@ interface WideProps {
   airsAt?: number;
 }
 
-/** A 16:9 card for Continue Watching: art, logo or name, what's next, progress. */
+/**
+ * A 16:9 card for Continue Watching: art, logo or name, what's next, progress. Resting on it opens
+ * a preview a little larger than the card, over it, with the trailer; its Play plays what the card
+ * plays (the episode it shows).
+ */
 export const WideCard = memo(function WideCard({ title, image, subtitle, progress, remainingS, continueKey, season, episode, onPlay, airsAt }: WideProps) {
   const open = () => navigate({ name: 'title', type: title.type, id: title.metaId });
+  const art = tmdbResized(image ?? title.background ?? title.poster, 'w780');
+  const preview = usePreview(title, 'wide', art);
   const showTitles = useSettings((s) => s.settings.appearance.showTitles);
   const badge = useEpisodeBadge(title, continueKey, season, airsAt);
   const waits = airsAt !== undefined && airsAt > Date.now();
@@ -237,9 +259,9 @@ export const WideCard = memo(function WideCard({ title, image, subtitle, progres
   const named = showTitles || !title.name;
   const sub = [title.name ? subtitle : undefined, remainingS !== undefined && remainingS > 0 ? formatRemaining(remainingS) : undefined].filter(Boolean).join(' · ');
   return (
-    <div className={`card card--wide${named ? '' : ' card--lines-1'}`} onContextMenu={(e) => openContextMenu(e, titleMenu(title, { onPlay: waits ? undefined : onPlay, continueKey, season, episode }))}>
-      <button className="card__frame" onClick={waits ? open : onPlay} aria-label={waits ? `${title.name ?? ''} ${subtitle ?? ''}` : `Play ${title.name ?? ''} ${subtitle ?? ''}`}>
-        <Img src={tmdbResized(image ?? title.background ?? title.poster, 'w780')} alt="" className="card__img" fallback={<Monogram name={title.name} />} />
+    <div {...preview.card} className={`card card--wide${named ? '' : ' card--lines-1'}${preview.className}`} onContextMenu={(e) => openContextMenu(e, titleMenu(title, { onPlay: waits ? undefined : onPlay, continueKey, season, episode }))}>
+      <button className="card__frame" onClick={waits ? open : onPlay} aria-label={waits ? `${title.name ?? ''} ${subtitle ?? ''}` : `Play ${title.name ?? ''} ${subtitle ?? ''}`} {...preview.frame}>
+        <Img src={art} alt="" className="card__img" fallback={<Monogram name={title.name} />} />
         <span className="card__scrim" aria-hidden />
         <span className="card__wide-text">
           {title.logo ? <Img src={title.logo} alt={title.name} className="card__logo" fallback={<span className="card__wide-name">{title.name}</span>} /> : <span className="card__wide-name">{title.name}</span>}
@@ -256,6 +278,7 @@ export const WideCard = memo(function WideCard({ title, image, subtitle, progres
           </span>
         )}
       </button>
+      {preview.preview({ art, why: sub || undefined, progress, onPlay: waits ? undefined : onPlay, onOpen: waits ? open : onPlay })}
       <div className="card__caption card__caption--wide">
         {named ? (
           <>
@@ -306,18 +329,21 @@ interface FeatureProps {
  */
 export const FeatureCard = memo(function FeatureCard({ title, why, menuExtra }: FeatureProps) {
   const open = () => navigate({ name: 'title', type: title.type, id: title.metaId });
+  const art = tmdbResized(title.background ?? title.poster, 'w780');
+  const preview = usePreview(title, 'wide', art);
   const showYear = useSettings((s) => s.settings.appearance.showYear);
   const year = showYear && title.year ? String(title.year).slice(0, 9) : undefined;
   const lines = (why ? 1 : 0) + (year ? 1 : 0);
   return (
-    <div className={`card card--wide card--feature${lines < 2 ? ` card--lines-${lines}` : ''}`} onContextMenu={(e) => openContextMenu(e, [...titleMenu(title, {}), ...(menuExtra?.() ?? [])])}>
-      <button className="card__frame" onClick={open} aria-label={why ? `${title.name ?? ''}. ${why}` : title.name}>
-        <Img src={tmdbResized(title.background ?? title.poster, 'w780')} alt="" className="card__img" fallback={<Monogram name={title.name} />} />
+    <div {...preview.card} className={`card card--wide card--feature${lines < 2 ? ` card--lines-${lines}` : ''}${preview.className}`} onContextMenu={(e) => openContextMenu(e, [...titleMenu(title, {}), ...(menuExtra?.() ?? [])])}>
+      <button className="card__frame" onClick={open} aria-label={why ? `${title.name ?? ''}. ${why}` : title.name} {...preview.frame}>
+        <Img src={art} alt="" className="card__img" fallback={<Monogram name={title.name} />} />
         <span className="card__scrim" aria-hidden />
         <span className="card__wide-text">
           <span className="card__wide-name">{title.name}</span>
         </span>
       </button>
+      {preview.preview({ art, why, onPlay: () => void playTitle(title.type, title.metaId, title), onOpen: open })}
       {lines > 0 && (
         <div className="card__caption card__caption--wide">
           {why && (

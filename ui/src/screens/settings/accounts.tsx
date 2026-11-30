@@ -29,11 +29,11 @@ export function AccountsSection() {
   );
 }
 
-const TRACKERS: { id: TrackerId; label: string; blurb: string }[] = [
-  { id: 'pmdb', label: 'PublicMetaDB', blurb: 'History, progress and watchlist, plus community skip times. Works with apps like Strand.' },
-  { id: 'trakt', label: 'Trakt', blurb: 'History, progress and watchlist. Sign in with a short code at trakt.tv.' },
-  { id: 'simkl', label: 'Simkl', blurb: 'History, progress and plan-to-watch. Sign in with a short code at simkl.com.' },
-  { id: 'mdblist', label: 'MDBList', blurb: 'History, progress and watchlist with your MDBList API key.' },
+const TRACKERS: { id: TrackerId; label: string }[] = [
+  { id: 'pmdb', label: 'PublicMetaDB' },
+  { id: 'trakt', label: 'Trakt' },
+  { id: 'simkl', label: 'Simkl' },
+  { id: 'mdblist', label: 'MDBList' },
 ];
 
 function TrackerCard() {
@@ -53,7 +53,7 @@ function TrackerCard() {
     <Group
       id="accounts.tracker"
       title="Tracking"
-      note="ROVE always keeps Continue Watching, history and your watchlist on this PC. Connect one tracker per profile and every change syncs both ways, so your other devices and apps stay in step. Sign-ins are stored encrypted for your Windows account."
+      note="One tracker per profile. Changes sync both ways; sign-ins are stored encrypted."
     >
       {t.account ? (
         <SettingRow
@@ -73,11 +73,11 @@ function TrackerCard() {
         </SettingRow>
       ) : (
         <>
-          <SettingRow label="Tracker" hint={info.blurb} stacked>
+          <SettingRow label="Tracker">
             <Segmented label="Tracker" value={pick} onChange={setPick} options={TRACKERS.map((x) => ({ value: x.id, label: x.label }))} />
           </SettingRow>
-          {pick === 'pmdb' && <KeyConnect key="pmdb" name="PublicMetaDB" hint="Create one at publicmetadb.com under Settings → API." placeholder="pm-…" connect={connectPmdb} />}
-          {pick === 'mdblist' && <KeyConnect key="mdblist" name="MDBList" hint="Find it at mdblist.com under Preferences → API access." placeholder="Your MDBList API key" connect={connectMdblist} />}
+          {pick === 'pmdb' && <KeyConnect key="pmdb" name="PublicMetaDB" hint="From publicmetadb.com → Settings → API." placeholder="pm-…" connect={connectPmdb} />}
+          {pick === 'mdblist' && <KeyConnect key="mdblist" name="MDBList" hint="From mdblist.com → Preferences → API access." placeholder="Your MDBList API key" connect={connectMdblist} />}
           {(pick === 'trakt' || pick === 'simkl') && <DeviceConnect key={pick} provider={pick} name={info.label} />}
         </>
       )}
@@ -151,7 +151,7 @@ function DeviceConnect({ provider, name }: { provider: 'trakt' | 'simkl'; name: 
 
   if (code)
     return (
-      <SettingRow label={`Enter this code at ${hostOf(code.verificationUrl)}`} hint="Waiting for you to approve ROVE. This updates on its own." stacked>
+      <SettingRow label={`Enter this code at ${hostOf(code.verificationUrl)}`} hint="Waiting for your approval." stacked>
         <div className="device-code">
           <span className="device-code__value">{code.userCode}</span>
           <Button variant="secondary" icon={<Copy size={16} />} onClick={() => void navigator.clipboard?.writeText(code.userCode).then(() => toast.success('Code copied'))}>
@@ -175,7 +175,7 @@ function DeviceConnect({ provider, name }: { provider: 'trakt' | 'simkl'; name: 
     );
 
   return (
-    <SettingRow label={`Sign in with ${name}`} hint={error ?? `ROVE shows a short code; approve it on ${name} in your browser.`}>
+    <SettingRow label={`Sign in with ${name}`} hint={error ?? `You approve a short code on ${name} in your browser.`}>
       <Button variant="primary" busy={busy} onClick={() => void start()}>
         Sign in
       </Button>
@@ -220,20 +220,16 @@ function TmdbCard() {
     <Group
       id="accounts.tmdb"
       title="TMDB"
-      note={
-        BUILT_IN_TMDB_KEY
-          ? 'Logo art, cast, trailers, recommendations and collections come from TMDB. ROVE includes its own key, so there is nothing to do here unless you would rather use your own TMDB quota. One key serves every profile.'
-          : 'Optional, but it adds logo art, cast, trailers, recommendations and age ratings. A free key comes from themoviedb.org → Settings → API. One key serves every profile.'
-      }
+      note={BUILT_IN_TMDB_KEY ? 'ROVE has its own key. Add yours only to use your own quota.' : 'Optional. A free key is at themoviedb.org → Settings → API.'}
     >
       {current ? (
-        <SettingRow label="Using your own key" hint={`Ends in …${current.slice(-4)}.${BUILT_IN_TMDB_KEY ? ' Remove it to go back to ROVE’s key.' : ''}`}>
+        <SettingRow label="Your key" hint={`Ends in …${current.slice(-4)}.`}>
           <Button variant="ghost" onClick={remove}>
             Remove
           </Button>
         </SettingRow>
       ) : (
-        <SettingRow label={BUILT_IN_TMDB_KEY ? 'Using ROVE’s key' : 'API key or read token'} hint={BUILT_IN_TMDB_KEY ? 'Paste your own key to use it instead. TMDB is asked about it before it is saved.' : undefined} stacked>
+        <SettingRow label={BUILT_IN_TMDB_KEY ? 'Use your own key' : 'API key or read token'} stacked>
           <div className="inline-form">
             <TextField value={value} onChange={(v) => (setValue(v), setError(null))} secret placeholder="Paste your TMDB key" error={error} onKeyDown={(e) => e.key === 'Enter' && void save()} />
             <Button variant="primary" busy={busy} disabled={!value.trim()} onClick={() => void save()}>

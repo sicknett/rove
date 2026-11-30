@@ -24,12 +24,12 @@ import { entryOf } from './catalog';
 import { CLEAR_ORDER, clearText, readCounts, runClear, type ClearCounts, type ClearDeps, type ClearId } from './clearing';
 import { count } from './format';
 import './general.css';
-import { Group, SettingRow } from './parts';
+import { Advanced, Group, SettingRow } from './parts';
 import { buildReport, readLogTail, REPORT_LOG_LINES, REPORT_NOTICE, reportFileName, windowsVersion } from './report';
 
 // ---------- Export ----------
 
-export function ExportGroup() {
+export function ExportRow() {
   const [saving, setSaving] = useState(false);
   const sizes = useHistory((s) => [Object.keys(s.watched).length, Object.keys(s.progress).length, Object.keys(s.library).length, Object.keys(s.favourites).length, Object.keys(s.dropped).length].join(','));
   const [watched, resume, watchlist, favourites, dropped] = sizes.split(',').map(Number);
@@ -48,13 +48,11 @@ export function ExportGroup() {
     }
   };
   return (
-    <Group title="Your tracking data" note="The file is plain JSON and begins by saying what each part of it is. It holds titles and times only: no API keys, no sign-ins, no addon links. ROVE has no import for it yet; it is yours to keep or to take to another app.">
-      <SettingRow id="data.export" hint={`${count(watched, 'watched mark')}, ${count(resume, 'resume point')}, ${count(watchlist, 'watchlist title')}, ${count(favourites, 'favourite')} and ${count(dropped, 'dropped show')} of this profile, with rewatches, as one .json file.`}>
-        <Button variant="secondary" icon={<Download size={16} />} busy={saving} onClick={() => void run()}>
-          Export…
-        </Button>
-      </SettingRow>
-    </Group>
+    <SettingRow id="data.export" hint={`${count(watched, 'watched title')}, ${count(resume, 'resume point')}, ${count(watchlist + favourites + dropped, 'list title')}. No keys or sign-ins.`}>
+      <Button variant="secondary" icon={<Download size={16} />} busy={saving} onClick={() => void run()}>
+        Export…
+      </Button>
+    </SettingRow>
   );
 }
 
@@ -131,19 +129,23 @@ export function ClearGroup() {
 
   return (
     <>
-      <Group title="Clear, one thing at a time" note="Each of these asks first and says exactly what goes. None of them signs you out, changes a setting, or touches your tracker.">
-        {CLEAR_ORDER.map((id) => {
-          const t = counts ? clearText(id, counts, trackerLabel) : null;
-          const about = entryOf(clearText(id, EMPTY, null).settingId);
-          return (
-            <SettingRow key={id} id={about?.id} hint={t && id !== 'all' ? `${about?.hint ?? ''} Now: ${t.count}.` : about?.hint}>
-              <Button variant={id === 'all' ? 'secondary' : 'ghost'} disabled={!t || t.empty || busy} onClick={() => setAsking(id)}>
-                {t?.empty ? 'Nothing to clear' : clearText(id, EMPTY, null).button}
-              </Button>
-            </SettingRow>
-          );
-        })}
-      </Group>
+      <Advanced section="data" contains="Clear caches one at a time">
+        <Group title="Clear one at a time" note="Each asks first. None signs you out, changes a setting or touches your tracker.">
+          {CLEAR_ORDER.map((id) => {
+            const t = counts ? clearText(id, counts, trackerLabel) : null;
+            const about = entryOf(clearText(id, EMPTY, null).settingId);
+            // What is there now, which says more than a description; the last one says what it covers.
+            const now = t && id !== 'all' ? `${t.count.charAt(0).toUpperCase()}${t.count.slice(1)}.` : undefined;
+            return (
+              <SettingRow key={id} id={about?.id} hint={now}>
+                <Button variant={id === 'all' ? 'secondary' : 'ghost'} disabled={!t || t.empty || busy} onClick={() => setAsking(id)}>
+                  {t?.empty ? 'Nothing to clear' : id === 'all' ? 'Clear all…' : clearText(id, EMPTY, null).button}
+                </Button>
+              </SettingRow>
+            );
+          })}
+        </Group>
+      </Advanced>
       <Dialog
         open={!!text}
         onClose={() => !busy && setAsking(null)}

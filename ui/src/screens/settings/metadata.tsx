@@ -1,14 +1,14 @@
-// Settings → Metadata: what a title page shows about a title and where that comes from. The
-// rating sources (their order, which are on, whether a click opens the site), the sections of
-// the page that can be left out, the country for Where to watch, what is kept back about
-// episodes not watched yet, and whether sources are prepared as a page opens.
+// Settings → Metadata: the language of what TMDB says, the rating sources (a key for more of them,
+// their order, which are on, whether a click opens the site), the sections of a title page that
+// can be left out with the country for Where to watch, and what is kept back about episodes not
+// watched yet.
 
 import { useRef, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { RotateCcw } from 'lucide-react';
 import { DEFAULT_RATING_ORDER, formatRating, RATING_SOURCES, ratingOrder, type RatingSourceId } from '../../meta/ratings';
 import { regionName, setWatchRegion, useWatchRegion } from '../../meta/region';
-import { watchRegions } from '../../meta/tmdb';
+import { TMDB_LANGUAGES, tmdbLanguage, watchRegions } from '../../meta/tmdb';
 import { useKeys } from '../../state/keys';
 import { useSettings } from '../../state/settings';
 import { mdblistValidate } from '../../tracking/adapters/mdblist';
@@ -21,24 +21,43 @@ import { glide, useDragReorder } from '../home/edit/useDragReorder';
 import '../home/edit/edit.css';
 import { useTmdbKeyId } from '../shared/parts';
 import { RatingMark } from '../title/Ratings';
-import { Group, SettingRow } from './parts';
+import { Anchor, Group, SettingRow } from './parts';
 import './metadata.css';
 
 /** A score each source might show, to say what its form looks like. */
 const SAMPLE: Record<RatingSourceId, number> = { imdb: 7.8, tomatoes: 93, audience: 88, metacritic: 81, tmdb: 78, letterboxd: 3.9, trakt: 82, mal: 8.52 };
 
-const listed = (names: string[]) => (names.length <= 1 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`);
-
 export function MetadataSection() {
   const m = useSettings((s) => s.settings.metadata);
+  // Read through the checks meta/tmdb makes, so a value saved by hand that TMDB would not take shows as what is really used.
+  const language = useSettings(() => tmdbLanguage());
   const set = useSettings((s) => s.set);
+  const queries = useQueryClient();
+  /**
+   * Another language for what TMDB says. Every request made from now on is in it, and its saved
+   * answer is filed under it (meta/tmdb). What screens are holding in memory from before is let
+   * go, so nothing in the old language stays on show beside the new: all of it but what the
+   * addons sent (their catalogs and title pages are in the addon's own language, and are not
+   * asked for again on this account).
+   */
+  const changeLanguage = (next: string) => {
+    if (next === tmdbLanguage()) return;
+    set('metadata', { language: next });
+    void queries.resetQueries({ predicate: (q) => q.queryKey[0] !== 'meta' && q.queryKey[0] !== 'catalog' });
+  };
   return (
     <>
+      <Group title="Language">
+        <SettingRow id="metadata.language">
+          <Select label="Titles and descriptions" value={language} options={TMDB_LANGUAGES} onChange={changeLanguage} />
+        </SettingRow>
+      </Group>
+
       <Group title="Ratings">
         <KeyRow />
         <SourcesRow />
         <SettingRow id="metadata.ratingLinks">
-          <Switch checked={m.ratingLinks} onChange={(v) => set('metadata', { ratingLinks: v })} label="Clicking a rating opens its site" />
+          <Switch checked={m.ratingLinks} onChange={(v) => set('metadata', { ratingLinks: v })} label="Open rating sites" />
         </SettingRow>
       </Group>
 
@@ -49,7 +68,7 @@ export function MetadataSection() {
         <SettingRow id="metadata.showWhereToWatch">
           <Switch checked={m.showWhereToWatch} onChange={(v) => set('metadata', { showWhereToWatch: v })} label="Show Where to watch" />
         </SettingRow>
-        <CountryRow off={!m.showWhereToWatch} />
+        <CountryRow />
         <SettingRow id="metadata.showReviews">
           <Switch checked={m.showReviews} onChange={(v) => set('metadata', { showReviews: v })} label="Show Reviews" />
         </SettingRow>
@@ -60,19 +79,13 @@ export function MetadataSection() {
 
       <Group title="Episodes">
         <SettingRow id="metadata.hideSpoilers">
-          <Switch checked={m.hideSpoilers} onChange={(v) => set('metadata', { hideSpoilers: v })} label="Hide episode spoilers" />
+          <Switch checked={m.hideSpoilers} onChange={(v) => set('metadata', { hideSpoilers: v })} label="Hide spoilers" />
         </SettingRow>
-        <SettingRow id="metadata.hideSpoilerTitles" disabled={m.hideSpoilers ? undefined : 'Only with Hide episode spoilers on.'}>
-          <Switch checked={m.hideSpoilerTitles} onChange={(v) => set('metadata', { hideSpoilerTitles: v })} label="Also hide episode names" />
+        <SettingRow id="metadata.hideSpoilerTitles" disabled={m.hideSpoilers ? undefined : 'Needs Hide spoilers.'}>
+          <Switch checked={m.hideSpoilerTitles} onChange={(v) => set('metadata', { hideSpoilerTitles: v })} label="Hide episode names" />
         </SettingRow>
         <SettingRow id="metadata.showSpecials">
-          <Switch checked={m.showSpecials} onChange={(v) => set('metadata', { showSpecials: v })} label="Show the Specials season" />
-        </SettingRow>
-      </Group>
-
-      <Group title="Playing">
-        <SettingRow id="metadata.prefetchSources">
-          <Switch checked={m.prefetchSources} onChange={(v) => set('metadata', { prefetchSources: v })} label="Prepare sources when a title opens" />
+          <Switch checked={m.showSpecials} onChange={(v) => set('metadata', { showSpecials: v })} label="Show Specials" />
         </SettingRow>
       </Group>
     </>
@@ -90,7 +103,7 @@ function KeyRow() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  if (trackerKey) return <SettingRow id="metadata.mdblistKey" label="Ratings come through your MDBList account" hint="The key of the MDBList account connected under Accounts is used. One request for each title page you open, kept for four days." />;
+  if (trackerKey) return <SettingRow id="metadata.mdblistKey" hint="From your MDBList tracker account." />;
 
   if (saved) {
     const remove = () => {
@@ -98,7 +111,7 @@ function KeyRow() {
       toast.info('The MDBList key is removed. Lists from MDBList need it too.', { label: 'Undo', run: () => void useKeys.getState().setMdblistApiKey(saved) });
     };
     return (
-      <SettingRow id="metadata.mdblistKey" label="Ratings come through your MDBList key" hint={`Ends in …${saved.slice(-4)}. The same key reads your MDBList lists. One request for each title page you open, kept for four days.`}>
+      <SettingRow id="metadata.mdblistKey" hint={`Ends in …${saved.slice(-4)}. It also reads your MDBList lists.`}>
         <Button variant="ghost" onClick={remove}>
           Remove
         </Button>
@@ -129,7 +142,7 @@ function KeyRow() {
   return (
     <SettingRow id="metadata.mdblistKey" stacked>
       <div className="inline-form">
-        <TextField value={value} onChange={(v) => (setValue(v), setError(null))} secret placeholder="Paste your MDBList API key (mdblist.com → Preferences → API Access)" error={error} onKeyDown={(e) => e.key === 'Enter' && void save()} />
+        <TextField value={value} onChange={(v) => (setValue(v), setError(null))} secret placeholder="Free from mdblist.com → Preferences → API Access" error={error} onKeyDown={(e) => e.key === 'Enter' && void save()} />
         <Button variant="primary" busy={busy} disabled={!value.trim()} onClick={() => void save()}>
           Save
         </Button>
@@ -188,36 +201,39 @@ function SourcesRow() {
             })}
           </ul>
           <div className="rating-list__foot">
+            <Anchor id="metadata.ratingsOff">
+              <Button variant="ghost" size="sm" disabled={!offNames.length} onClick={() => set('metadata', { ratingsOff: [] })}>
+                Show all sources
+              </Button>
+            </Anchor>
             <Button variant="ghost" size="sm" icon={<RotateCcw size={15} />} disabled={isDefault} onClick={() => glide(list.current, () => set('metadata', { ratingOrder: [...DEFAULT_RATING_ORDER] }))}>
               Reset the order
             </Button>
           </div>
         </div>
       </SettingRow>
-      <SettingRow id="metadata.ratingsOff" label={offNames.length ? `${offNames.length} switched off` : 'Every source is on'} hint={offNames.length ? `${listed(offNames)} ${offNames.length === 1 ? 'is' : 'are'} left out of title pages.` : 'Each source has its own switch in the list above.'}>
-        <Button variant="secondary" size="sm" disabled={!offNames.length} onClick={() => set('metadata', { ratingsOff: [] })}>
-          Switch all on
-        </Button>
-      </SettingRow>
     </>
   );
 }
 
-/** The country Where to watch looks services up in: the one Discover's filter uses too. */
-function CountryRow({ off }: { off: boolean }) {
+/**
+ * The country Where to watch looks services up in: the one Discover's filter and the streaming
+ * services on Home use too, so it stays open to change while the section itself is hidden.
+ */
+function CountryRow() {
   const region = useWatchRegion();
   const keyId = useTmdbKeyId();
   const regions = useQuery({
     queryKey: ['discover', 'regions', keyId],
     queryFn: ({ signal }) => watchRegions(signal),
-    enabled: !!keyId && !off,
+    enabled: !!keyId,
     staleTime: 24 * 3600 * 1000,
   });
   const known = (regions.data ?? []).map((r) => ({ value: r.iso_3166_1, label: r.english_name }));
   // Until the list arrives (and if it never does) the country in use is still named.
   const options = (known.some((r) => r.value === region) ? known : [{ value: region, label: regionName(region) }, ...known]).sort((a, b) => a.label.localeCompare(b.label));
   return (
-    <SettingRow id="metadata.region" disabled={off ? 'Where to watch is off.' : !keyId ? 'Needs a TMDB key (Settings → Accounts).' : undefined}>
+    <SettingRow id="metadata.region" disabled={!keyId ? 'Needs a TMDB key.' : undefined}>
       <Select label="Country" value={region} options={options} onChange={(v) => setWatchRegion(v)} />
     </SettingRow>
   );

@@ -11,6 +11,7 @@ import { titleKey } from '../../addons/ids';
 import { useHistory } from '../../state/history';
 import { navigate } from '../../nav/router';
 import { titleMenu } from '../../media/actions';
+import { usePreview } from '../../media/cards';
 import { Row } from '../../media/Row';
 import { tmdbResized } from '../../meta/tmdb';
 import { dayWord, episodeCode, type UpcomingItem } from '../../library/upcoming';
@@ -46,9 +47,12 @@ const UpcomingCard = memo(function UpcomingCard({ item, now }: { item: UpcomingI
   const code = episodeCode(item);
   const time = airClock(item);
   const what = item.kind === 'film' ? 'Film' : [code, item.episodeTitle].filter(Boolean).join(' · ');
+  // The preview opens on the show's backdrop (an episode that has not aired often has no still yet), with nothing to play.
+  const art = tmdbResized(title.background ?? item.background ?? item.still, 'w780');
+  const preview = usePreview(title, 'wide', art);
   return (
-    <div className="card card--wide upcard" onContextMenu={(e) => openContextMenu(e, titleMenu(title))}>
-      <button className="card__frame" onClick={open} aria-label={`${item.name}, ${what}, ${day}${time ? ` at ${time}` : ''}`}>
+    <div {...preview.card} className={`card card--wide upcard${preview.className}`} onContextMenu={(e) => openContextMenu(e, titleMenu(title))}>
+      <button className="card__frame" onClick={open} aria-label={`${item.name}, ${what}, ${day}${time ? ` at ${time}` : ''}`} {...preview.frame}>
         <Picture sources={[item.still, title.background, item.background, title.poster]} name={item.name} />
         <span className="card__scrim" aria-hidden />
         <span className={`upcard__day${day === 'Today' ? ' is-today' : ''}`}>
@@ -59,6 +63,7 @@ const UpcomingCard = memo(function UpcomingCard({ item, now }: { item: UpcomingI
           <span className="card__wide-name">{item.name}</span>
         </span>
       </button>
+      {preview.preview({ art, why: [day, time, what].filter(Boolean).join(' · '), onOpen: open })}
       <div className="card__caption card__caption--wide">
         <button className="card__name card__name--link" onClick={open} title={item.name}>
           {item.name}

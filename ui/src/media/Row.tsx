@@ -47,7 +47,8 @@ export function RowRetry({ onRetry, children }: { onRetry: () => void; children?
 
 /**
  * What a row does for a poster card that opens into a hover preview (CardPreview). Cards find it
- * through RowContext, and only cards in a row do: in a grid there is none, and nothing expands.
+ * through RowContext, and only cards in a row do: in a grid there is none, and the preview floats
+ * over the card instead (as it does for a wide card, in a row or not).
  */
 export interface RowHost {
   /**

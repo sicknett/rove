@@ -76,7 +76,7 @@ function NameRow({ source, suggested, onClose }: Props & { onClose: () => void }
         </>
       }
     >
-      <p className="dialog__text">A row on Home that always shows what these filters find, in the order chosen here. It can be moved, renamed or removed in Settings → Home layout.</p>
+      <p className="dialog__text">A row on Home that always shows what these filters find, in the order chosen here. It can be moved, renamed or removed in Settings → Home.</p>
       <form
         onSubmit={(e) => {
           e.preventDefault();

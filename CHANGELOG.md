@@ -5,6 +5,32 @@ All notable changes to ROVE. Dates are when the change was made. Screenshots liv
 
 ## Unreleased
 
+## 0.4.2 — 2026-11-30
+
+**Changed**
+- Trailers in hover previews and the Home banner now play the studio's own trailer from IMDb as a
+  plain video: the picture appears within about a second, with no YouTube buttons, title or logo,
+  and the opening rating card and black are skipped. YouTube is used when IMDb has no trailer.
+  Settings → Appearance → Trailers from switches to YouTube only.
+- Hover previews open on every title card: posters in grids (Discover, Library, See all, lists,
+  collections, search) float over the grid without moving it, and wide cards (Continue Watching,
+  Upcoming, featured rows) grow a little and play the trailer.
+- Settings are simpler: 13 sections under five headings, short labels, explanations only where
+  they prevent a mistake, and rare settings under one Advanced at the bottom of their page. All of
+  Home's settings are on one page; audio and subtitles share a page.
+
+**Fixed**
+- A trailer that cannot play leaves the picture showing, with no error from YouTube.
+
+**Checked**
+- In a test copy of the signed build, hovering a poster in "Top picks for you" opened its preview
+  and an IMDb trailer was playing 1.0 s later, with no YouTube controls
+  ([screenshot](docs/screenshots/home-preview.jpg)); in an earlier test build 18 of 19 titles had
+  an IMDb trailer, 0.6–1.1 s from hover to picture, and the one without fell back to YouTube.
+- Settings → Appearance in the signed build, with Trailers from
+  ([screenshot](docs/screenshots/settings-appearance.jpg)). 1,685 tests pass; Windows Defender
+  finds nothing in the Setup.
+
 ## 0.4.1 — 2026-11-30
 
 The first update delivered from inside the app on a code-signed build.

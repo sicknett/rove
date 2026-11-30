@@ -1,11 +1,12 @@
-// Settings → Data: backing up and moving to another PC, what ROVE keeps on disk, and, set apart
-// at the end, the one thing here that removes something for good.
+// Settings → Data: backing up and sharing a setup, exporting and reporting, clearing caches one
+// at a time (under Advanced), and, set apart at the end, the one thing here that removes
+// something for good.
 
 import { useRef, useState } from 'react';
 import { Download, FolderOpen, KeyRound, Share2, Trash2, Upload } from 'lucide-react';
 import { readBackup, restoreBackup, saveBackup } from '../../lib/backup';
 import { send } from '../../bridge';
-import { ClearGroup, ExportGroup, ReportRow } from './dataTools';
+import { ClearGroup, ExportRow, ReportRow } from './dataTools';
 import { useHistory } from '../../state/history';
 import { useProfiles } from '../../state/profiles';
 import { trackerName, useTracker } from '../../tracking/sync';
@@ -51,14 +52,11 @@ export function DataSection() {
   const chosenDate = chosen && !Number.isNaN(Date.parse(chosen.createdAt)) ? new Date(chosen.createdAt).toLocaleDateString(undefined, { dateStyle: 'medium' }) : null;
   return (
     <>
-      <Group
-        title="Back up and move"
-        note="A backup holds your addons, your profiles, and each profile’s settings, Home layout, collections and track choices. Addon links are always in it, and they can carry your configuration and its keys, so keep every backup private. Watch history is not in it: a tracker brings that to every device."
-      >
-        <SettingRow id="data.backupKeys" hint="Adds your tracker and media server sign-ins and your TMDB, MDBList and AI assistant keys, so the other PC needs no signing in. Keep that file like a password.">
-          <Switch checked={withKeys} onChange={setWithKeys} label="Put sign-ins and keys in the backup" />
+      <Group title="Backup" note="Holds addons, profiles and settings, not watch history. Addon links can carry keys, so keep backups private.">
+        <SettingRow id="data.backupKeys">
+          <Switch checked={withKeys} onChange={setWithKeys} label="Include sign-ins and keys" />
         </SettingRow>
-        <SettingRow id="data.backup" hint={withKeys ? 'Saves one .json file with your setup, sign-ins and keys.' : 'Saves one .json file with your setup, without sign-ins or keys.'}>
+        <SettingRow id="data.backup">
           <Button
             variant="secondary"
             icon={<Download size={16} />}
@@ -77,7 +75,7 @@ export function DataSection() {
             Back up
           </Button>
         </SettingRow>
-        <SettingRow id="data.restore" hint="Replaces the addons, profiles and settings on this PC with the backup’s. You see what is in the file and confirm before anything changes.">
+        <SettingRow id="data.restore">
           <Button variant="secondary" icon={<Upload size={16} />} onClick={() => file.current?.click()}>
             Restore…
           </Button>
@@ -87,7 +85,7 @@ export function DataSection() {
 
       <Group
         title="Share your setup"
-        note="You tick what a friend gets: which addons, collections and lists, the Home layout, which settings, profiles, and, only if you add them, API keys and media servers. As a code, ROVE encrypts a copy on this PC and keeps it at paste.unredacted.org (privatebin.net if that one does not answer) for up to a week. Those services cannot read it: the key is only in the code, so only someone with the code can. As a file, nothing is uploaded and you send it yourself. Addon links are shared as they are, and a link can carry that addon’s configuration and its keys. Tracker sign-ins, watch history, recent searches and profile PINs always stay on this PC."
+        note="A code uploads an encrypted copy to paste.unredacted.org (or privatebin.net) for up to a week; only the code opens it. A file is not uploaded. Addon links can carry keys. Tracker sign-ins, history and PINs never leave this PC."
       >
         <SettingRow id="data.shareCreate">
           <Button variant="secondary" icon={<Share2 size={16} />} onClick={() => setSharing('create')}>
@@ -101,15 +99,14 @@ export function DataSection() {
         </SettingRow>
       </Group>
 
-      <ExportGroup />
-
-      <Group title="Folders and reports">
+      <Group title="Your data">
+        <ExportRow />
+        <ReportRow />
         <SettingRow id="data.logs">
           <Button variant="ghost" icon={<FolderOpen size={16} />} onClick={() => send({ t: 'open-folder', which: 'logs' })}>
             Open folder
           </Button>
         </SettingRow>
-        <ReportRow />
         <SettingRow id="data.screenshots">
           <Button variant="ghost" icon={<FolderOpen size={16} />} onClick={() => send({ t: 'open-folder', which: 'screenshots' })}>
             Open folder
@@ -122,12 +119,8 @@ export function DataSection() {
       <Group title="Remove" tone="danger">
         <SettingRow
           id="data.clearHistory"
-          label={profileName ? `Clear ${profileName}’s watch history on this PC` : undefined}
-          hint={
-            tracker
-              ? `Removes progress, watched marks, the local watchlist and the list of dropped shows. Favourites are kept. ${trackerName(tracker)} is not touched, and fills in again what it holds at the next sync.`
-              : 'Removes progress, watched marks, the local watchlist and the list of dropped shows. Favourites are kept. No tracker is connected, so nothing can bring them back.'
-          }
+          label={profileName ? `Clear ${profileName}’s watch history` : undefined}
+          hint={tracker ? `Favourites stay. ${trackerName(tracker)} is not touched and fills it in again.` : 'Favourites stay. With no tracker, this cannot be undone.'}
         >
           <Button variant="danger" icon={<Trash2 size={16} />} onClick={() => setConfirm(true)}>
             Clear history…

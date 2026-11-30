@@ -17,8 +17,8 @@ function UpdateRow() {
   const hint =
     status === 'available' && release
       ? selfUpdate
-        ? `Version ${release.version} is ready to install. ROVE closes, updates and opens again; nothing you set up changes.`
-        : `Version ${release.version} is out. Its Setup downloads straight to your Downloads folder through your browser: close ROVE, run it, and everything you set up stays.`
+        ? `Version ${release.version} is ready. ROVE restarts to install it.`
+        : `Version ${release.version} is out. Its Setup downloads through your browser.`
       : status === 'downloading'
         ? total > 0
           ? `Downloading ${megabytes(received)} of ${megabytes(total)}.`
@@ -30,7 +30,7 @@ function UpdateRow() {
             : status === 'error'
               ? (error ?? 'Could not check for updates.')
               : status === 'current'
-                ? `You have the latest version${checkedAt ? ` (checked at ${new Date(checkedAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })})` : ''}.`
+                ? `Up to date${checkedAt ? ` (checked at ${new Date(checkedAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })})` : ''}.`
                 : undefined;
   return (
     <>
@@ -63,11 +63,11 @@ export function AboutSection() {
         </div>
         <UpdateRow />
       </Group>
-      <Group id="about.credits" title="Built with">
-        <SettingRow label="Playback" hint="mpv (libmpv) with Direct3D 11 and libplacebo." />
-        <SettingRow label="Window and page" hint="Rust with tao and wry, on Microsoft Edge WebView2." />
-        <SettingRow label="Metadata" hint="Your addons, plus TMDB when there is a key. This product uses the TMDB API but is not endorsed or certified by TMDB." />
-        <SettingRow label="Skip times" hint="Community data from TheIntroDB, IntroDB, PublicMetaDB and AniSkip." />
+      <Group id="about.credits" title="Built with" note="This product uses the TMDB API but is not endorsed or certified by TMDB.">
+        <SettingRow label="Playback" hint="mpv (libmpv), Direct3D 11 and libplacebo." />
+        <SettingRow label="Window" hint="Rust with tao and wry, on Microsoft Edge WebView2." />
+        <SettingRow label="Metadata" hint="Your addons and TMDB." />
+        <SettingRow label="Skip times" hint="TheIntroDB, IntroDB, PublicMetaDB and AniSkip." />
       </Group>
     </>
   );
