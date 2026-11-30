@@ -1,0 +1,268 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ROVE · A streaming app for Windows</title>
+<meta name="description" content="ROVE is a fast, polished streaming app for Windows. It plays from the addons and media servers you choose, keeps your history with the tracker you use, and suggests what to watch next. Free.">
+<meta name="theme-color" content="#0b0c0d">
+<meta property="og:type" content="website">
+<meta property="og:title" content="ROVE · A streaming app for Windows">
+<meta property="og:description" content="Plays from the addons and media servers you choose. Free, code-signed, updates itself.">
+<meta property="og:url" content="https://sicknett.github.io/rove/">
+<meta property="og:image" content="https://sicknett.github.io/rove/assets/share.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:image" content="https://sicknett.github.io/rove/assets/share.jpg">
+<link rel="icon" type="image/png" sizes="32x32" href="assets/icon-32.png">
+<link rel="icon" type="image/png" sizes="64x64" href="assets/icon-64.png">
+<link rel="apple-touch-icon" href="assets/icon-256.png">
+<style>
+  :root {
+    --bg: #0b0c0d;
+    --ink: #eef1ef;
+    --ink-2: #b9c2bd;
+    --ink-3: #87928c;
+    --line: rgba(255, 255, 255, 0.09);
+    --sage: #9eb7a4;
+    --sage-strong: #b7cfbc;
+    --sage-ink: #0f1712;
+    --radius: 14px;
+    --gutter: clamp(16px, 5vw, 64px);
+    --max: 1180px;
+  }
+  * { box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--ink);
+    font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
+    font-size: 17px;
+    line-height: 1.55;
+    -webkit-font-smoothing: antialiased;
+  }
+  a { color: inherit; }
+  img { display: block; max-width: 100%; }
+  .wrap { width: 100%; max-width: var(--max); margin: 0 auto; padding: 0 var(--gutter); }
+
+  /* The opening screen: ROVE's own wallpaper, the logo, and the download. */
+  .hero {
+    position: relative;
+    min-height: min(100svh, 920px);
+    display: flex;
+    flex-direction: column;
+    background: var(--bg) url("assets/background.jpg") center / cover no-repeat;
+    overflow: hidden;
+  }
+  .hero::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(180deg, rgba(11, 12, 13, 0.35) 0%, rgba(11, 12, 13, 0.1) 40%, rgba(11, 12, 13, 0.75) 88%, var(--bg) 100%);
+    pointer-events: none;
+  }
+  .top { position: relative; z-index: 1; display: flex; align-items: center; justify-content: space-between; padding-top: 22px; }
+  .top img { height: 30px; width: auto; }
+  .top nav { display: flex; gap: 22px; font-size: 15px; }
+  .top nav a { color: var(--ink-2); text-decoration: none; }
+  .top nav a:hover { color: var(--ink); }
+  .hero__body { position: relative; z-index: 1; flex: 1; display: flex; flex-direction: column; justify-content: center; padding-block: 64px 96px; }
+  .hero__logo { width: min(520px, 78vw); height: auto; margin-bottom: 34px; }
+  h1 { margin: 0 0 18px; font-size: clamp(34px, 5.4vw, 60px); line-height: 1.07; letter-spacing: -0.02em; font-weight: 700; max-width: 15ch; }
+  .lede { margin: 0 0 34px; font-size: clamp(17px, 1.6vw, 20px); color: var(--ink-2); max-width: 36em; }
+  .cta { display: flex; flex-wrap: wrap; align-items: center; gap: 14px 22px; }
+  .button {
+    display: inline-flex; align-items: center; gap: 12px;
+    padding: 16px 26px; border-radius: 999px;
+    background: var(--sage-strong); color: var(--sage-ink);
+    font-weight: 650; font-size: 18px; text-decoration: none;
+    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
+    transition: background-color 160ms, transform 160ms;
+  }
+  .button:hover { background: #cfe3d3; transform: translateY(-1px); }
+  .button:focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; }
+  .button svg { width: 20px; height: 20px; flex: none; }
+  .meta { font-size: 14.5px; color: var(--ink-3); }
+  .meta strong { color: var(--ink-2); font-weight: 600; }
+  .meta a { color: var(--ink-2); }
+
+  /* Screens from the app. */
+  .shots { padding-block: 24px 40px; }
+  .shot-main { border-radius: var(--radius); overflow: hidden; box-shadow: 0 30px 80px rgba(0, 0, 0, 0.55), 0 0 0 1px var(--line); }
+  .shot-row { display: grid; grid-template-columns: repeat(2, 1fr); gap: 18px; margin-top: 18px; }
+  .shot-row img { border-radius: 12px; box-shadow: 0 18px 50px rgba(0, 0, 0, 0.45), 0 0 0 1px var(--line); }
+  .shots img { width: 100%; height: auto; }
+  figcaption { margin-top: 10px; font-size: 14px; color: var(--ink-3); }
+
+  section h2 { font-size: clamp(26px, 3vw, 36px); letter-spacing: -0.015em; margin: 0 0 10px; line-height: 1.15; }
+  section .intro { color: var(--ink-2); margin: 0 0 34px; max-width: 40em; }
+  .block { padding-block: 72px; border-top: 1px solid var(--line); }
+
+  .features { display: grid; grid-template-columns: repeat(3, 1fr); gap: 34px 40px; }
+  .features h3 { margin: 0 0 6px; font-size: 18px; }
+  .features p { margin: 0; color: var(--ink-2); font-size: 16px; }
+  .features .mark { width: 28px; height: 3px; border-radius: 2px; background: var(--sage); margin-bottom: 16px; }
+
+  .steps { counter-reset: step; display: grid; grid-template-columns: repeat(3, 1fr); gap: 34px 40px; margin: 0; padding: 0; list-style: none; }
+  .steps li { counter-increment: step; }
+  .steps li::before { content: counter(step); display: grid; place-items: center; width: 34px; height: 34px; border-radius: 50%; margin-bottom: 14px; background: rgba(158, 183, 164, 0.16); color: var(--sage-strong); font-weight: 700; }
+  .steps h3 { margin: 0 0 6px; font-size: 18px; }
+  .steps p { margin: 0; color: var(--ink-2); font-size: 16px; }
+
+  .faq { display: grid; grid-template-columns: repeat(2, 1fr); gap: 30px 48px; }
+  .faq h3 { margin: 0 0 6px; font-size: 17px; }
+  .faq p { margin: 0; color: var(--ink-2); font-size: 16px; }
+  code { font-family: Consolas, "Cascadia Mono", ui-monospace, monospace; font-size: 0.92em; background: rgba(255, 255, 255, 0.07); padding: 1px 6px; border-radius: 6px; }
+
+  .end { padding-block: 80px 96px; text-align: center; border-top: 1px solid var(--line); }
+  .end img { width: 72px; height: 72px; margin: 0 auto 22px; border-radius: 18px; }
+  .end h2 { margin: 0 0 24px; }
+  .end .cta { justify-content: center; }
+  .end .meta { margin-top: 14px; }
+
+  footer { border-top: 1px solid var(--line); padding-block: 28px 40px; font-size: 14px; color: var(--ink-3); }
+  footer .wrap { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 10px 24px; }
+  footer a { color: var(--ink-2); }
+
+  @media (max-width: 900px) {
+    .features, .steps { grid-template-columns: 1fr 1fr; }
+  }
+  @media (max-width: 640px) {
+    body { font-size: 16px; }
+    .top nav { display: none; }
+    .hero__body { padding-block: 40px 72px; }
+    .features, .steps, .faq, .shot-row { grid-template-columns: 1fr; }
+    .button { width: 100%; justify-content: center; }
+    .block { padding-block: 56px; }
+  }
+  @media (prefers-reduced-motion: reduce) { .button { transition: none; } .button:hover { transform: none; } }
+</style>
+</head>
+<body>
+<header class="hero">
+  <div class="wrap top">
+    <img src="assets/icon-64.png" alt="" width="30" height="30" style="border-radius:8px">
+    <nav aria-label="Page">
+      <a href="#features">What it does</a>
+      <a href="#start">Getting started</a>
+      <a href="#questions">Questions</a>
+      <a href="https://github.com/sicknett/rove">Source</a>
+    </nav>
+  </div>
+  <div class="wrap hero__body">
+    <img class="hero__logo" src="assets/logo.png" alt="ROVE" width="1100" height="295">
+    <h1>Everything you watch, in one quiet app.</h1>
+    <p class="lede">ROVE is a fast, polished streaming app for Windows. It plays from the addons and media servers you choose, keeps your place with the tracker you already use, and finds you something good to watch next.</p>
+    <div class="cta">
+      <a class="button js-download" href="https://github.com/sicknett/rove/releases/latest">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 20h14"/></svg>
+        Download for Windows
+      </a>
+      <span class="meta js-meta">Free · Windows 10 and 11 (64-bit)</span>
+    </div>
+  </div>
+</header>
+
+<main>
+  <div class="wrap shots">
+    <figure class="shot-main" style="margin:0">
+      <img src="assets/shot-home.jpg" alt="ROVE's Home: a large banner with a title picked for you, and rows below it" width="1432" height="610" loading="eager">
+    </figure>
+    <div class="shot-row">
+      <figure style="margin:0"><img src="assets/shot-discover.jpg" alt="Discover, with filters and starting points" width="1432" height="885" loading="lazy"><figcaption>Discover: filters, starting points and Surprise me.</figcaption></figure>
+      <figure style="margin:0"><img src="assets/shot-player-suggestions.jpg" alt="The player, offering what to watch next as a film ends" width="1432" height="885" loading="lazy"><figcaption>The player, suggesting what to watch next.</figcaption></figure>
+      <figure style="margin:0"><img src="assets/shot-search.jpg" alt="Search, with the best match on top" width="1432" height="885" loading="lazy"><figcaption>Search: the best match first, then films, shows and people.</figcaption></figure>
+      <figure style="margin:0"><img src="assets/shot-live-tv-guide.jpg" alt="Live TV, with a channel guide" width="1432" height="885" loading="lazy"><figcaption>Live TV from your own provider, with a guide.</figcaption></figure>
+    </div>
+  </div>
+
+  <section class="block" id="features">
+    <div class="wrap">
+      <h2>What it does</h2>
+      <p class="intro">Built to feel like the big streaming apps: smooth, quiet, quick to start, and full of good suggestions.</p>
+      <div class="features">
+        <div><div class="mark"></div><h3>A Home made for you</h3><p>Rows from what you actually watch: new seasons, films in a series you started, people you return to, hidden gems. Every pick says why it is there.</p></div>
+        <div><div class="mark"></div><h3>Your addons and servers</h3><p>Stremio addons such as AIOStreams and AIOMetadata, and your own Jellyfin, Plex or Emby, side by side in one Home and one search.</p></div>
+        <div><div class="mark"></div><h3>A real player</h3><p>Hardware-decoded playback for nearly any file, skip intro and credits, the next episode lined up, subtitles styled your way and found online.</p></div>
+        <div><div class="mark"></div><h3>Keeps your place</h3><p>Trakt, Simkl, MDBList or PublicMetaDB keep your history, watchlist and progress in step with your other devices.</p></div>
+        <div><div class="mark"></div><h3>Live TV</h3><p>Add your M3U playlist or Xtream sign-in and watch its channels with a guide, favourites and catch-up.</p></div>
+        <div><div class="mark"></div><h3>Share your setup</h3><p>Send a friend a code with exactly the parts you choose, and they have your addons, rows and settings in a minute.</p></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="block" id="start">
+    <div class="wrap">
+      <h2>Getting started</h2>
+      <p class="intro">About two minutes from download to watching.</p>
+      <ol class="steps">
+        <li><h3>Install</h3><p>Run the Setup. It installs for your Windows account only, with no administrator prompt, and adds ROVE to the Start menu.</p></li>
+        <li><h3>Bring your addons</h3><p>Paste your addon links (for example from AIOStreams), sign in to your media server, or enter a code a friend shared with you.</p></li>
+        <li><h3>Watch</h3><p>Home fills with your catalogs and rows made for you. Updates arrive by themselves under Settings → About.</p></li>
+      </ol>
+    </div>
+  </section>
+
+  <section class="block" id="questions">
+    <div class="wrap">
+      <h2>Questions</h2>
+      <div class="faq">
+        <div><h3>Is it free?</h3><p>Yes. ROVE is free and open source under the GPL-3.0 licence. There are no accounts, adverts or tracking.</p></div>
+        <div><h3>Does it come with anything to watch?</h3><p>No. ROVE plays from the addons and media servers you add yourself. It includes no content and no sources.</p></div>
+        <div><h3>Is it safe to install?</h3><p>The program and the Setup are code-signed. Windows may still show a SmartScreen notice for a newer publisher: choose More info, then Run anyway.</p></div>
+        <div><h3>How do updates work?</h3><p>ROVE checks when it starts. Under Settings → About, Update downloads, checks and installs the new version, and ROVE opens again with everything you set up.</p></div>
+        <div><h3>What does it need?</h3><p>Windows 10 or 11, 64-bit, with Microsoft Edge WebView2, which Windows 11 already has. Setup tells you if it is missing.</p></div>
+        <div><h3>Mac, iPhone or TV?</h3><p>Windows only for now. An iPhone and iPad version is being explored.</p></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="end">
+    <div class="wrap">
+      <img src="assets/icon-256.png" alt="" width="72" height="72">
+      <h2>Try ROVE</h2>
+      <div class="cta">
+        <a class="button js-download" href="https://github.com/sicknett/rove/releases/latest">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 20h14"/></svg>
+          Download for Windows
+        </a>
+      </div>
+      <p class="meta js-meta">Free · Windows 10 and 11 (64-bit)</p>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <span>ROVE · free and open source (GPL-3.0)</span>
+    <span><a href="https://github.com/sicknett/rove/releases">All releases</a> · <a href="https://github.com/sicknett/rove/blob/main/CHANGELOG.md">What's new</a> · <a href="https://github.com/sicknett/rove">Source code</a></span>
+  </div>
+</footer>
+
+<script>
+  // The download buttons point straight at the newest Setup. Without an answer from GitHub they
+  // keep pointing at the latest release's page, which has the same file.
+  (function () {
+    var buttons = document.querySelectorAll('.js-download');
+    var metas = document.querySelectorAll('.js-meta');
+    fetch('https://api.github.com/repos/sicknett/rove/releases/latest', { headers: { Accept: 'application/vnd.github+json' } })
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (rel) {
+        if (!rel || !rel.assets) return;
+        var setup = rel.assets.filter(function (a) { return /^ROVE-Setup-[\d.]+\.exe$/.test(a.name); })[0];
+        if (!setup) return;
+        var version = (rel.tag_name || '').replace(/^v/, '');
+        var mb = Math.round(setup.size / 1048576);
+        var date = rel.published_at ? new Date(rel.published_at).toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' }) : '';
+        for (var i = 0; i < buttons.length; i++) buttons[i].href = setup.browser_download_url;
+        var line = 'Free · Windows 10 and 11 (64-bit) · <strong>Version ' + version + '</strong> · ' + mb + ' MB' + (date ? ' · ' + date : '') +
+          ' · <a href="' + rel.html_url + '">What’s new</a>';
+        for (var j = 0; j < metas.length; j++) metas[j].innerHTML = line;
+      })
+      .catch(function () {});
+  })();
+</script>
+</body>
+</html>
