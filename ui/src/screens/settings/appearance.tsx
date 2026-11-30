@@ -120,7 +120,7 @@ export function AppearanceSection() {
           <Switch checked={a.trailersMuted} onChange={(v) => set('appearance', { trailersMuted: v })} label="Start trailers muted" />
         </SettingRow>
         <SettingRow id="appearance.trailerLanguage">
-          <Select label="Trailer language" value={trailers} options={TRAILER_LANGUAGES} onChange={(v) => set('appearance', { trailerLanguage: v })} />
+          <Select label="Trailers in" value={trailers} options={TRAILER_LANGUAGES} onChange={(v) => set('appearance', { trailerLanguage: v })} />
         </SettingRow>
       </Group>
 

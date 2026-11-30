@@ -5,6 +5,13 @@ All notable changes to ROVE. Dates are when the change was made. Screenshots liv
 
 ## Unreleased
 
+## 0.4.1 — 2026-11-30
+
+The first update delivered from inside the app on a code-signed build.
+
+**Changed**
+- The trailer language setting is called "Trailers in", like the language setting beside it.
+
 ## 0.4.0 — 2026-11-30
 
 The largest update so far: a full audit with fixes across the app, then most of what Strand
