@@ -1,12 +1,32 @@
 /* A trailer played from IMDb's file (media/TrailerVideo) instead of YouTube's frame. YouTube's
    frame is drawn larger than the picture, so its title, buttons and logo fall outside it; a plain
-   video has none, so it fills the picture exactly, cropped to it like the art under it. */
-.preview > video.preview__trailer { width: var(--pw); height: var(--ph); object-fit: cover; }
-video.hero__trailer { width: 100%; height: 100%; object-fit: cover; }
+   video has none, so it fills the picture exactly, cropped to it like the art under it.
+
+   The video is sized and placed with its own width, height and margins only: no transform, no
+   `scale`, and a box the shape of the file itself (`--trailer-aspect`, set by TrailerVideo), so
+   there is nothing to crop inside it. Windows draws a playing video as a layer of its own, and that
+   layer ignored the transform's scaling and `object-fit`'s cropping: the picture came out squashed
+   into a strip with black under it. The box covers the picture it is shown in, centred, and the
+   preview or the banner around it cuts off what falls outside. */
+video.trailer-file { background: transparent; --ta: var(--trailer-aspect, 1.7778); --tz: var(--trailer-zoom, 1); object-fit: cover; transform: none; }
 /* Black bars baked into the file (a 2.39:1 film in a 16:9 file) are drawn outside the picture:
-   TrailerVideo measures them and sets the zoom (`barZoom`). */
-video.trailer-file { background: transparent; scale: var(--trailer-zoom, 1); }
-/* A file whose bars cannot be measured (IMDb's newer files): a preview draws it a little larger, as
-   it did YouTube's frame, which takes 2:1 bars away whole and most of a 2.39:1 film's. The
-   banner, wider than 16:9, crops them already. */
-.preview > video.trailer-file--unmeasured { scale: 1.15; }
+   TrailerVideo measures them and sets the zoom (`barZoom`). A file whose bars cannot be measured
+   (IMDb's newer files) is drawn larger by the film's shape as IMDb lists it (`letterboxZoom`); a
+   preview draws it at least a little larger, as it did YouTube's frame, which takes 2:1 bars away. */
+.preview > video.trailer-file--unmeasured { --tz: max(1.15, var(--trailer-zoom, 1)); }
+/* A preview's picture is --pw by --ph. */
+.preview > video.preview__trailer {
+  --tw: calc(max(var(--pw), var(--ph) * var(--ta)) * var(--tz));
+  --th: calc(max(var(--ph), var(--pw) / var(--ta)) * var(--tz));
+  width: var(--tw);
+  height: var(--th);
+  margin: calc(var(--th) / -2) 0 0 calc(var(--tw) / -2);
+}
+/* The banner's picture is the whole banner (a size container). */
+video.hero__trailer {
+  --tw: calc(max(100cqw, 100cqh * var(--ta)) * var(--tz));
+  --th: calc(max(100cqh, 100cqw / var(--ta)) * var(--tz));
+  width: var(--tw);
+  height: var(--th);
+  margin: calc(var(--th) / -2) 0 0 calc(var(--tw) / -2);
+}

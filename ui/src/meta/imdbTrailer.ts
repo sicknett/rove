@@ -19,7 +19,7 @@ import { nativeFetch } from '../lib/native';
 export const IMDB_GRAPHQL = 'https://api.graphql.imdb.com/';
 
 const QUERY =
-  'query TitleTrailers($id: ID!) { title(id: $id) { primaryVideos(first: 8) { edges { node { id contentType { id } name { value } runtime { value } playbackURLs { url videoMimeType videoDefinition } } } } } }';
+  'query TitleTrailers($id: ID!) { title(id: $id) { technicalSpecifications { aspectRatios { items { aspectRatio } } } primaryVideos(first: 8) { edges { node { id contentType { id } name { value } runtime { value } playbackURLs { url videoMimeType videoDefinition } } } } } }';
 
 /** A found answer is kept this long at most. */
 const KEEP_MS = 6 * 3600 * 1000;
@@ -53,6 +53,8 @@ export interface ImdbVideo {
   runtime?: number;
   /** Its MP4 files, largest first. */
   files: ImdbFile[];
+  /** The title's widest picture (2.39 for "2.39 : 1"), as IMDb lists it for the title. */
+  filmAspect?: number;
 }
 
 /** The trailer chosen for a title, and the one file of it to play. */
@@ -63,6 +65,25 @@ export interface ImdbTrailer {
   url: string;
   height: number;
   expiresAt?: number;
+  /**
+   * The title's widest picture. A trailer is nearly always cut in it, inside a 16:9 file with black
+   * above and below, so this says how far to draw it larger to leave the black outside.
+   */
+  filmAspect?: number;
+}
+
+/**
+ * The widest of a title's aspect ratios as IMDb writes them ("2.39 : 1", "1.85 : 1"); undefined
+ * when none can be read or believed.
+ */
+export function widestAspect(items: readonly { aspectRatio?: unknown }[] | null | undefined): number | undefined {
+  let widest: number | undefined;
+  for (const item of items ?? []) {
+    const m = typeof item?.aspectRatio === 'string' ? /^\s*(\d+(?:\.\d+)?)\s*:\s*1\b/.exec(item.aspectRatio) : null;
+    const a = m ? Number(m[1]) : NaN;
+    if (a >= 1 && a <= 4 && (widest === undefined || a > widest)) widest = a;
+  }
+  return widest;
 }
 
 /**
@@ -104,7 +125,15 @@ interface RawVideo {
  * instead, or the text is not what it sends).
  */
 export function parseImdbVideos(body: string): ImdbVideo[] | undefined {
-  let json: { data?: { title?: { primaryVideos?: { edges?: { node?: RawVideo | null }[] | null } | null } | null } | null; errors?: unknown };
+  let json: {
+    data?: {
+      title?: {
+        technicalSpecifications?: { aspectRatios?: { items?: { aspectRatio?: unknown }[] | null } | null } | null;
+        primaryVideos?: { edges?: { node?: RawVideo | null }[] | null } | null;
+      } | null;
+    } | null;
+    errors?: unknown;
+  };
   try {
     json = JSON.parse(body) as typeof json;
   } catch {
@@ -113,6 +142,7 @@ export function parseImdbVideos(body: string): ImdbVideo[] | undefined {
   if (!json || typeof json !== 'object' || !json.data || (Array.isArray(json.errors) && json.errors.length > 0)) return undefined;
   const edges = json.data.title?.primaryVideos?.edges;
   if (!Array.isArray(edges)) return [];
+  const filmAspect = widestAspect(json.data.title?.technicalSpecifications?.aspectRatios?.items);
   const videos: ImdbVideo[] = [];
   for (const edge of edges) {
     const v = edge?.node;
@@ -129,7 +159,7 @@ export function parseImdbVideos(body: string): ImdbVideo[] | undefined {
     files.sort((a, b) => b.height - a.height);
     const kind = typeof v.contentType?.id === 'string' ? v.contentType.id : '';
     const runtime = typeof v.runtime?.value === 'number' && v.runtime.value > 0 ? v.runtime.value : undefined;
-    videos.push({ id: v.id, trailer: /\.trailer$/i.test(kind), name: typeof v.name?.value === 'string' ? v.name.value : '', runtime, files });
+    videos.push({ id: v.id, trailer: /\.trailer$/i.test(kind), name: typeof v.name?.value === 'string' ? v.name.value : '', runtime, files, filmAspect });
   }
   return videos;
 }
@@ -166,7 +196,7 @@ export function pickImdbTrailer(videos: readonly ImdbVideo[] | undefined, size: 
   }
   if (!best) return undefined;
   const { video, file } = best;
-  return { videoId: video.id, name: video.name, runtime: video.runtime, url: file.url, height: file.height, expiresAt: file.expiresAt };
+  return { videoId: video.id, name: video.name, runtime: video.runtime, url: file.url, height: file.height, expiresAt: file.expiresAt, filmAspect: video.filmAspect };
 }
 
 // ---------- Asking IMDb, and what it said ----------

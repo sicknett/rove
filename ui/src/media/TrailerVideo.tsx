@@ -89,6 +89,35 @@ export function barZoom(rows: readonly number[], video: { width: number; height:
   return zoom <= 1 ? 1 : Math.min(MAX_ZOOM, Math.round(zoom * 100) / 100);
 }
 
+/** A file's shape (width over height), rounded; undefined until it is known, or when it is not believable. */
+export function fileAspect(width: number, height: number): number | undefined {
+  if (!(width > 0) || !(height > 0)) return undefined;
+  const aspect = width / height;
+  return aspect >= 0.5 && aspect <= 4 ? Math.round(aspect * 10000) / 10000 : undefined;
+}
+
+/**
+ * How much larger than "cover" a file whose bars cannot be measured is drawn so that the black
+ * above and below a film of `film` shape (2.39), cut inside a file of `file` shape (16:9), falls
+ * outside a picture of `box` shape. 1 when there is none to hide, or the box crops it already; never
+ * more than MAX_ZOOM.
+ */
+export function letterboxZoom(film: number | undefined, file: number | undefined, box: number): number {
+  if (!film || !file || !(box > 0) || film <= file) return 1;
+  const zoom = film / Math.max(box, file);
+  return zoom <= 1 ? 1 : Math.min(MAX_ZOOM, Math.round(zoom * 100) / 100);
+}
+
+/**
+ * The shape of the picture a trailer is shown in, which its box covers (trailer.css): the banner
+ * it fills, or a preview's 16:9 picture. Only its shape counts.
+ */
+function shownArea(v: HTMLVideoElement): { width: number; height: number } {
+  const parent = v.parentElement;
+  if (v.classList.contains('hero__trailer') && parent && parent.clientWidth > 0 && parent.clientHeight > 0) return { width: parent.clientWidth, height: parent.clientHeight };
+  return { width: 16, height: 9 };
+}
+
 /**
  * Whether a file's pictures can be read by the page (for `classifyFrame`). IMDb's older files
  * (`/vi…/<numbers>-<code>-<numbers>.mp4`) allow any page to; its newer ones (`/mc/vi…/vi…_720p.mp4`)
@@ -219,7 +248,7 @@ export function TrailerVideo({ file, name, className, paused, hold, sound, volum
           for (let x = 0; x < BARS_W; x++) sum += d[(y * BARS_W + x) * 4] + d[(y * BARS_W + x) * 4 + 1] + d[(y * BARS_W + x) * 4 + 2];
           rows.push(sum / (BARS_W * 3));
         }
-        const zoom = barZoom(rows, { width: v.videoWidth, height: v.videoHeight }, { width: v.clientWidth, height: v.clientHeight });
+        const zoom = barZoom(rows, { width: v.videoWidth, height: v.videoHeight }, shownArea(v));
         if (zoom > 1) v.style.setProperty('--trailer-zoom', String(zoom));
       } catch {
         /* the picture cannot be read here: drawn as it is */
@@ -234,6 +263,17 @@ export function TrailerVideo({ file, name, className, paused, hold, sound, volum
       looking = true;
       if (rv.requestVideoFrameCallback) rv.requestVideoFrameCallback(look);
       else window.setTimeout(look, 100);
+    };
+    // The box takes the file's own shape (trailer.css), so the picture is never squeezed into another.
+    // A file whose pictures cannot be read for black bars (`picturesReadable`) is drawn larger by
+    // what IMDb says of the film's shape instead.
+    const onMeta = () => {
+      const aspect = fileAspect(v.videoWidth, v.videoHeight);
+      if (aspect) v.style.setProperty('--trailer-aspect', String(aspect));
+      if (readableRef.current) return;
+      const area = shownArea(v);
+      const zoom = letterboxZoom(file.filmAspect, aspect, area.width / area.height);
+      if (zoom > 1) v.style.setProperty('--trailer-zoom', String(zoom));
     };
     const onPlaying = () => {
       played = true;
@@ -261,6 +301,7 @@ export function TrailerVideo({ file, name, className, paused, hold, sound, volum
       }
       end('failed');
     };
+    v.addEventListener('loadedmetadata', onMeta);
     v.addEventListener('playing', onPlaying);
     v.addEventListener('timeupdate', onTime);
     v.addEventListener('ended', onEnd);
@@ -284,6 +325,7 @@ export function TrailerVideo({ file, name, className, paused, hold, sound, volum
     sync.current();
     return () => {
       over = true;
+      v.removeEventListener('loadedmetadata', onMeta);
       v.removeEventListener('playing', onPlaying);
       v.removeEventListener('timeupdate', onTime);
       v.removeEventListener('ended', onEnd);

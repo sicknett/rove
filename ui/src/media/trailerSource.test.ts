@@ -11,7 +11,7 @@ vi.mock('../lib/native', () => ({
 }));
 
 const { chooseTrailerSource } = await import('./trailerSource');
-const { barZoom, classifyFrame, picturesReadable, shouldPlay, trailerStart } = await import('./TrailerVideo');
+const { barZoom, classifyFrame, fileAspect, letterboxZoom, picturesReadable, shouldPlay, trailerStart } = await import('./TrailerVideo');
 
 /** Row brightness of a 2.39:1 trailer in a 16:9 file, 36 rows, as measured from one (The Umbrella Academy's, 10 s in). */
 const SCOPE_ROWS = [0, 0, 0, 0, 1, 78, 92, 90, 85, 94, 94, 96, 102, 115, 116, 106, 92, 86, 81, 80, 80, 81, 83, 80, 93, 95, 93, 85, 73, 61, 46, 1, 0, 0, 0, 0];
@@ -127,6 +127,29 @@ describe("IMDb's file", () => {
   it('never more than 1.4', () => {
     const narrow = [...new Array(9).fill(0), ...new Array(18).fill(90), ...new Array(9).fill(0)];
     expect(barZoom(narrow, HD, { width: 401, height: 225 })).toBe(1.4);
+  });
+
+  it("takes the file's own shape for its box, once it is known and believable", () => {
+    expect(fileAspect(1280, 720)).toBe(1.7778);
+    expect(fileAspect(640, 480)).toBe(1.3333);
+    expect(fileAspect(1920, 804)).toBe(2.3881);
+    expect(fileAspect(0, 0)).toBeUndefined();
+    expect(fileAspect(1280, 0)).toBeUndefined();
+    expect(fileAspect(5000, 100)).toBeUndefined();
+  });
+
+  it("draws a file it cannot measure larger by the film's shape, enough to leave its black outside", () => {
+    // A 2.39:1 film in a 16:9 file, in a 16:9 preview: all of the black, once.
+    expect(letterboxZoom(2.39, 16 / 9, 16 / 9)).toBe(1.34);
+    // In a banner already 2.1:1 only what it does not crop.
+    expect(letterboxZoom(2.39, 16 / 9, 2.1)).toBe(1.14);
+    // A 1.85:1 film has next to none; a 16:9 or narrower film none; a banner wider than the film crops it all.
+    expect(letterboxZoom(1.85, 16 / 9, 16 / 9)).toBe(1.04);
+    expect(letterboxZoom(1.78, 1.7778, 16 / 9)).toBe(1);
+    expect(letterboxZoom(2.39, 16 / 9, 2.5)).toBe(1);
+    // Not known: as it is. A film wider still: no more than 1.4.
+    expect(letterboxZoom(undefined, 16 / 9, 16 / 9)).toBe(1);
+    expect(letterboxZoom(2.76, 16 / 9, 16 / 9)).toBe(1.4);
   });
 
   it('plays only when let go, not told to wait, and the window is not hidden', () => {

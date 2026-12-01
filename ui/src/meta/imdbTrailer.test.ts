@@ -82,6 +82,16 @@ describe("reading IMDb's answer", () => {
     expect(T.parseImdbVideos('null')).toBeUndefined();
   });
 
+  it("reads the title's widest picture and passes it to the trailer chosen", () => {
+    expect(T.widestAspect([{ aspectRatio: '1.90 : 1' }, { aspectRatio: '2.39 : 1' }])).toBe(2.39);
+    expect(T.widestAspect([{ aspectRatio: '1.85 : 1' }])).toBe(1.85);
+    expect(T.widestAspect([{ aspectRatio: '16:9 HD' }, { aspectRatio: 7 }, { aspectRatio: '9.00 : 1' }])).toBeUndefined();
+    expect(T.widestAspect(null)).toBeUndefined();
+    const body = JSON.stringify({ data: { title: { technicalSpecifications: { aspectRatios: { items: [{ aspectRatio: '1.90 : 1' }, { aspectRatio: '2.39 : 1' }] } }, primaryVideos: { edges: [node('vi1', 'trailer', 'Trailer', 150, ['DEF_720p'])] } } } });
+    expect(T.pickImdbTrailer(T.parseImdbVideos(body), 'card')).toMatchObject({ videoId: 'vi1', filmAspect: 2.39 });
+    expect(T.pickImdbTrailer(T.parseImdbVideos(answerWith(node('vi1', 'trailer', 'Trailer', 150, ['DEF_720p']))), 'card')?.filmAspect).toBeUndefined();
+  });
+
   it('reads the sizes IMDb names', () => {
     expect(['DEF_1080p', 'DEF_720p', 'DEF_480p', 'DEF_SD', 'DEF_240p', 'DEF_AUTO', 'DEF_4K', undefined].map(T.fileHeight)).toEqual([1080, 720, 480, 480, 240, 0, 2160, 0]);
   });

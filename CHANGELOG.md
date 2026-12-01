@@ -3,7 +3,21 @@
 All notable changes to ROVE. Dates are when the change was made. Screenshots live in
 `docs/screenshots/` and are linked from the entry that introduced the screen.
 
-## Unreleased
+## 0.4.3 — 2026-11-30
+
+**Fixed**
+- IMDb trailers in hover previews were drawn squashed, with a black band under the picture.
+  Windows draws a playing video as a layer of its own, and that layer ignored the scaling and
+  cropping the preview used. The video is now sized to the file's own shape and placed without
+  either, in previews and in the Home banner.
+- Trailers cut wider than 16:9 (2.39:1 films) in IMDb's newer files no longer show a black strip
+  in previews: the preview zooms by the film's widest picture as IMDb lists it, up to 1.4×.
+
+**Checked**
+- In a test copy, a real capture of its window (not the page's own screenshot, which never showed
+  the fault): before, Spider-Man: Brand New Day's trailer filled about 469 × 225 of its 469 × 264
+  preview; after, Spider-Man and Street Fighter fill the whole preview in natural proportions, and
+  the Home banner's trailer fills the banner. 1,688 tests pass; type check clean.
 
 ## 0.4.2 — 2026-11-30
 
