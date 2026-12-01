@@ -1,12 +1,16 @@
-// Getting a setup with a short code: the receiving device shows 8 characters, the sending device
-// types them, and the long code (shareCode.ts) travels between them sealed. The same protocol as
-// ROVE on Apple devices (docs/apple/short-code.md), so a setup moves between Windows and Apple devices
-// in both directions.
+// Sharing a setup with a short code (protocol version 2, docs/apple/short-code.md): the sending
+// device presses Create code and shows 8 characters; the receiving device types them; the setup
+// travels between them sealed. Underneath, it is still a long code (shareCode.ts) pointing at an
+// encrypted copy (share.ts), but nobody sees or types that any more.
 //
 // The code is never sent anywhere. It is the password of a password-authenticated key exchange
 // (CPace over X25519) and, stretched with PBKDF2, the name of a topic on ntfy.sh, the mailbox both
 // devices post to. Everything posted is public by design (a share point, a device name, an
 // exchange id) or sealed with AES-256-GCM under keys only the two devices have.
+//
+// Version 1 (ROVE on Apple devices before this) had the roles the other way round: the receiver
+// showed the code and the sender typed it. Its labels are kept below for the checks against the
+// Apple app's test vectors, which prove the shared construction.
 
 import { nativeFetch } from './native';
 
@@ -15,14 +19,21 @@ const ALPHABET = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
 export const SHORT_CODE_LENGTH = 8;
 /** How long a code is good for, from when its offer is posted. */
 export const SHORT_CODE_SECONDS = 600;
-/** How old an offer the sender still answers, by the mailbox's clock: the ten minutes and some slack. */
+/** How old an offer the receiver still answers, by the mailbox's clock: the ten minutes and some slack. */
 const OFFER_MAX_AGE = 630;
-/** How long the sender waits for the receiving device to say it has the setup. */
-const SENDER_WAIT_MS = 120_000;
+/** How long either side waits for the other's next message once the exchange has begun. */
+const STEP_WAIT_MS = 120_000;
 
 export const MAILBOX_BASE = 'https://ntfy.sh/';
 /** What this device is called to the other one. */
 export const THIS_DEVICE = 'Windows PC';
+
+/** The labels that keep one version's messages and keys from ever fitting another's. */
+export const LABELS = {
+  1: { salt: 'rove setup mailbox v1', channel: 'ROVE setup code 1' },
+  2: { salt: 'rove setup mailbox v2', channel: 'ROVE setup code 2', keys: 'ROVE setup code keys 2', setupAd: 'ROVE setup code setup 2', doneAd: 'ROVE setup code done 2' },
+} as const;
+const V2 = LABELS[2];
 
 const enc = new TextEncoder();
 const dec = new TextDecoder();
@@ -44,8 +55,7 @@ export const toB64 = (b: Uint8Array) => btoa(Array.from(b, (x) => String.fromCha
 function fromB64(s: unknown, length?: number): Uint8Array | null {
   if (typeof s !== 'string' || !/^[A-Za-z0-9+/]*={0,2}$/.test(s) || s.length % 4) return null;
   try {
-    const bin = atob(s);
-    const out = Uint8Array.from(bin, (c) => c.charCodeAt(0));
+    const out = Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
     return length === undefined || out.length === length ? out : null;
   } catch {
     return null;
@@ -78,9 +88,9 @@ export function readShortCode(text: string): string | null {
 }
 
 /** The mailbox topic for a code: "rove-" and 16 bytes of PBKDF2 in hex. */
-export async function mailboxTopic(code: string): Promise<string> {
+export async function mailboxTopic(code: string, salt: string = V2.salt): Promise<string> {
   const key = await crypto.subtle.importKey('raw', ascii(code), 'PBKDF2', false, ['deriveBits']);
-  const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', salt: ascii('rove setup mailbox v1'), iterations: 200_000, hash: 'SHA-256' }, key, 128);
+  const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', salt: ascii(salt), iterations: 200_000, hash: 'SHA-256' }, key, 128);
   return `rove-${toHex(new Uint8Array(bits))}`;
 }
 
@@ -175,34 +185,35 @@ export function lv(x: Uint8Array | string): Uint8Array {
 const sha512 = async (b: Uint8Array) => new Uint8Array(await crypto.subtle.digest('SHA-512', b));
 
 /** The exchange's generator for a code and an exchange id. */
-export async function generator(code: string, sid: Uint8Array): Promise<Uint8Array> {
+export async function generator(code: string, sid: Uint8Array, channel: string = V2.channel): Promise<Uint8Array> {
   const dsi = lv('CPace255');
   const prs = lv(code);
   const pad = new Uint8Array(Math.max(0, 128 - dsi.length - prs.length - 1));
-  const h = await sha512(concat(dsi, prs, lv(pad), lv('ROVE setup code 1'), lv(sid)));
+  const h = await sha512(concat(dsi, prs, lv(pad), lv(channel), lv(sid)));
   const r = h.slice(0, 32);
   r[31] &= 0x7f;
   return toLe(elligator2(le(r) % P));
 }
 
-interface Keys {
-  proveSender: Uint8Array;
+export interface Keys {
+  proveReceiver: Uint8Array;
   setup: Uint8Array;
-  answer: Uint8Array;
+  done: Uint8Array;
   transcript: Uint8Array;
 }
 
+/** Sender is the device that has the setup and shows the code; receiver types it. */
 async function deriveKeys(k: Uint8Array, sid: Uint8Array, sender: { share: Uint8Array; name: string }, receiver: { share: Uint8Array; name: string }): Promise<Keys> {
   const transcript = concat(lv(sid), lv(sender.share), lv(sender.name), lv(receiver.share), lv(receiver.name));
   const isk = await sha512(concat(lv('CPace255_ISK'), lv(k), transcript));
   const ikm = await crypto.subtle.importKey('raw', isk, 'HKDF', false, ['deriveBits']);
-  const okm = new Uint8Array(await crypto.subtle.deriveBits({ name: 'HKDF', hash: 'SHA-256', salt: sid, info: ascii('ROVE setup code keys 1') }, ikm, 1024));
-  return { proveSender: okm.slice(0, 32), setup: okm.slice(64, 96), answer: okm.slice(96, 128), transcript };
+  const okm = new Uint8Array(await crypto.subtle.deriveBits({ name: 'HKDF', hash: 'SHA-256', salt: sid, info: ascii(V2.keys) }, ikm, 768));
+  return { proveReceiver: okm.slice(0, 32), setup: okm.slice(32, 64), done: okm.slice(64, 96), transcript };
 }
 
-async function senderProof(keys: Keys): Promise<Uint8Array> {
-  const key = await crypto.subtle.importKey('raw', keys.proveSender, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
-  return new Uint8Array(await crypto.subtle.sign('HMAC', key, concat(ascii('sender'), keys.transcript)));
+async function receiverProof(keys: Keys): Promise<Uint8Array> {
+  const key = await crypto.subtle.importKey('raw', keys.proveReceiver, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  return new Uint8Array(await crypto.subtle.sign('HMAC', key, concat(ascii('receiver'), keys.transcript)));
 }
 
 const sameBytes = (a: Uint8Array, b: Uint8Array) => a.length === b.length && a.reduce((d, x, i) => d | (x ^ b[i]), 0) === 0;
@@ -228,9 +239,6 @@ async function openJson(key: Uint8Array, ad: string, sealed: unknown): Promise<R
   }
 }
 
-const ANSWER_AD = 'ROVE setup code answer 1';
-const DONE_AD = 'ROVE setup code done 1';
-
 // ---------- The mailbox ----------
 
 export interface MailMessage {
@@ -246,15 +254,6 @@ export interface Mailbox {
   poll(topic: string, signal?: AbortSignal): Promise<{ messages: MailMessage[]; now: number | null }>;
   /** Calls `onMessage` with each message after `since` until `signal` ends; reconnects when the connection drops. */
   listen(topic: string, since: string, onMessage: (m: MailMessage) => void, signal: AbortSignal): Promise<void>;
-}
-
-function readLines(text: string): MailMessage[] {
-  const out: MailMessage[] = [];
-  for (const line of text.split('\n')) {
-    const m = readLine(line);
-    if (m) out.push(m);
-  }
-  return out;
 }
 
 function readLine(line: string): MailMessage | null {
@@ -274,7 +273,7 @@ const wait = (ms: number, signal?: AbortSignal) =>
     signal?.addEventListener('abort', () => (clearTimeout(t), resolve()), { once: true });
   });
 
-/** ntfy.sh (or a stand-in at `base`), as ROVE on Apple devices uses it. */
+/** ntfy.sh (or a stand-in at `base`). */
 export function ntfyMailbox(base = MAILBOX_BASE): Mailbox {
   const at = (topic: string) => base + encodeURIComponent(topic);
   return {
@@ -290,7 +289,7 @@ export function ntfyMailbox(base = MAILBOX_BASE): Mailbox {
       if (res.status < 200 || res.status > 299) throw new Error(`mailbox answered ${res.status}`);
       const date = Object.entries(res.headers).find(([k]) => k.toLowerCase() === 'date')?.[1];
       const now = date ? Date.parse(date) / 1000 : NaN;
-      return { messages: readLines(res.body), now: Number.isFinite(now) ? now : null };
+      return { messages: res.body.split('\n').map(readLine).filter((m): m is MailMessage => !!m), now: Number.isFinite(now) ? now : null };
     },
     async listen(topic, since, onMessage, signal) {
       let last = since;
@@ -328,9 +327,48 @@ export function ntfyMailbox(base = MAILBOX_BASE): Mailbox {
   };
 }
 
+/**
+ * Listens on a topic from `since` until `pick` returns something or `ms` pass. `pick` may be
+ * async (a sealed message has to be opened to know whether it counts). Null on timeout or abort.
+ */
+async function listenFor<T>(mailbox: Mailbox, topic: string, since: string, ms: number, pick: (m: Msg) => Promise<T | null> | T | null, signal?: AbortSignal): Promise<T | null> {
+  const stop = new AbortController();
+  const onAbort = () => stop.abort();
+  signal?.addEventListener('abort', onAbort, { once: true });
+  const timer = setTimeout(() => stop.abort(), Math.max(0, ms));
+  let found: T | null = null;
+  let chain = Promise.resolve();
+  try {
+    await mailbox.listen(
+      topic,
+      since,
+      (m) => {
+        const msg = readMsg(m.message);
+        if (!msg) return;
+        // In order, one at a time: the first message that counts wins.
+        chain = chain.then(async () => {
+          if (found !== null) return;
+          const got = await pick(msg);
+          if (got !== null && found === null) {
+            found = got;
+            stop.abort();
+          }
+        });
+      },
+      stop.signal,
+    );
+    await chain;
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener('abort', onAbort);
+  }
+  return found;
+}
+
 // ---------- Messages ----------
 
-type Step = 'offer' | 'answer' | 'done' | 'refused' | 'closed';
+type Step = 'offer' | 'answer' | 'setup' | 'done' | 'refused' | 'closed';
+const STEPS: Step[] = ['offer', 'answer', 'setup', 'done', 'refused', 'closed'];
 interface Msg {
   step: Step;
   sid: Uint8Array;
@@ -340,7 +378,7 @@ interface Msg {
   sealed?: string;
 }
 
-const post = (mailbox: Mailbox, topic: string, step: Step, fields: Record<string, string>, signal?: AbortSignal) => mailbox.post(topic, JSON.stringify({ rove: 'setup-code', v: 1, step, ...fields }), signal);
+const post = (mailbox: Mailbox, topic: string, step: Step, fields: Record<string, string>, signal?: AbortSignal) => mailbox.post(topic, JSON.stringify({ rove: 'setup-code', v: 2, step, ...fields }), signal);
 
 function readMsg(text: string): Msg | null {
   let v: Record<string, unknown>;
@@ -349,18 +387,19 @@ function readMsg(text: string): Msg | null {
   } catch {
     return null;
   }
-  if (!v || typeof v !== 'object' || v.rove !== 'setup-code' || v.v !== 1) return null;
-  const step = v.step;
-  if (step !== 'offer' && step !== 'answer' && step !== 'done' && step !== 'refused' && step !== 'closed') return null;
+  if (!v || typeof v !== 'object' || v.rove !== 'setup-code' || v.v !== 2 || !STEPS.includes(v.step as Step)) return null;
   const sid = fromB64(v.sid, 16);
   if (!sid) return null;
+  // eslint-disable-next-line no-control-regex
   const name = typeof v.name === 'string' && v.name.trim() && v.name.length <= 400 && !/[\u0000-\u001f\u007f]/.test(v.name) ? v.name : undefined;
-  return { step, sid, share: fromB64(v.share, 32) ?? undefined, name, proof: fromB64(v.proof, 32) ?? undefined, sealed: typeof v.sealed === 'string' ? v.sealed : undefined };
+  return { step: v.step as Step, sid, share: fromB64(v.share, 32) ?? undefined, name, proof: fromB64(v.proof, 32) ?? undefined, sealed: typeof v.sealed === 'string' ? v.sealed : undefined };
 }
 
-// ---------- The receiving device ----------
+export type DoneResult = 'received' | 'fetch' | 'notASetup';
 
-export interface Offer {
+// ---------- The sending device: Create code ----------
+
+export interface Shown {
   /** Normalised, without the hyphen. */
   code: string;
   topic: string;
@@ -375,7 +414,7 @@ export interface Offer {
 }
 
 /** Makes a code and posts its offer. Throws when the mailbox cannot be reached. */
-export async function postOffer(name: string, mailbox: Mailbox = ntfyMailbox(), signal?: AbortSignal, code = makeShortCode()): Promise<Offer> {
+export async function showCode(name: string, mailbox: Mailbox = ntfyMailbox(), signal?: AbortSignal, code = makeShortCode()): Promise<Shown> {
   const topic = await mailboxTopic(code);
   const sid = random(16);
   const scalar = random(32);
@@ -385,210 +424,165 @@ export async function postOffer(name: string, mailbox: Mailbox = ntfyMailbox(), 
   return { code, topic, sid, scalar, share, name: me, id: m.id, until: Date.now() + SHORT_CODE_SECONDS * 1000 };
 }
 
-export type Answer =
-  | { kind: 'answer'; from: string; longCode: string; keys: Keys }
+export type Arrival =
+  | { kind: 'answer'; device: string; keys: Keys }
   /** The answer's proof did not pass: `refused` has been posted, and this code is finished. */
   | { kind: 'refused' }
-  /** The proof passed but what was sealed is not a long code: `done` with the error has been posted. */
-  | { kind: 'notASetup'; from: string }
-  /** No answer in the code's ten minutes: `closed` has been posted. */
+  /** Nobody answered in the code's ten minutes: `closed` has been posted. */
   | { kind: 'expired' };
 
-/** Waits for the one answer a code takes, and checks it. */
-export async function waitForAnswer(offer: Offer, mailbox: Mailbox = ntfyMailbox(), signal?: AbortSignal): Promise<Answer | null> {
-  const stop = new AbortController();
-  const onAbort = () => stop.abort();
-  signal?.addEventListener('abort', onAbort, { once: true });
-  let got: Msg | null = null;
-  const timer = setTimeout(() => stop.abort(), Math.max(0, offer.until - Date.now()));
-  try {
-    await mailbox.listen(
-      offer.topic,
-      offer.id,
-      (m) => {
-        const msg = got ? null : readMsg(m.message);
-        if (msg?.step === 'answer' && sameBytes(msg.sid, offer.sid) && msg.name && msg.share && msg.proof && msg.sealed) {
-          got = msg;
-          stop.abort();
-        }
-      },
-      stop.signal,
-    );
-  } finally {
-    clearTimeout(timer);
-    signal?.removeEventListener('abort', onAbort);
-  }
+/** Waits for the one answer a code takes, and checks it. Null when `signal` ended it. */
+export async function waitForReceiver(shown: Shown, mailbox: Mailbox = ntfyMailbox(), signal?: AbortSignal): Promise<Arrival | null> {
+  const answer = await listenFor(mailbox, shown.topic, shown.id, shown.until - Date.now(), (msg) => (msg.step === 'answer' && sameBytes(msg.sid, shown.sid) && msg.name && msg.share && msg.proof ? msg : null), signal);
   if (signal?.aborted) return null;
-  const answer = got as Msg | null;
-  const sid = toB64(offer.sid);
+  const sid = toB64(shown.sid);
   if (!answer) {
-    await post(mailbox, offer.topic, 'closed', { sid }).catch(() => undefined);
+    await post(mailbox, shown.topic, 'closed', { sid }).catch(() => undefined);
     return { kind: 'expired' };
   }
-  const k = x25519(offer.scalar, answer.share!);
-  const keys = allZero(k) ? null : await deriveKeys(k, offer.sid, { share: answer.share!, name: answer.name! }, { share: offer.share, name: offer.name });
-  if (!keys || !sameBytes(await senderProof(keys), answer.proof!)) {
-    await post(mailbox, offer.topic, 'refused', { sid }).catch(() => undefined);
+  const k = x25519(shown.scalar, answer.share!);
+  const keys = allZero(k) ? null : await deriveKeys(k, shown.sid, { share: shown.share, name: shown.name }, { share: answer.share!, name: answer.name! });
+  if (!keys || !sameBytes(await receiverProof(keys), answer.proof!)) {
+    await post(mailbox, shown.topic, 'refused', { sid }).catch(() => undefined);
     return { kind: 'refused' };
   }
-  const opened = await openJson(keys.setup, ANSWER_AD, answer.sealed);
-  if (!opened || typeof opened.code !== 'string' || opened.code.length > 200) {
-    await sendDone(offer, keys, 'notASetup', mailbox);
-    return { kind: 'notASetup', from: answer.name! };
-  }
-  return { kind: 'answer', from: answer.name!, longCode: opened.code, keys };
+  return { kind: 'answer', device: answer.name!, keys };
 }
 
-export type DoneResult = 'received' | 'fetch' | 'notASetup';
+export type HandOver = { kind: 'received' } | { kind: 'failed'; message: string } | { kind: 'noAnswer' };
 
-/** Tells the sender how it went. Never throws: the sender gives up on its own after two minutes. */
-export async function sendDone(offer: Offer, keys: Keys, result: DoneResult, mailbox: Mailbox = ntfyMailbox()): Promise<void> {
-  const body = result === 'received' ? { received: true } : { error: result };
-  await post(mailbox, offer.topic, 'done', { sid: toB64(offer.sid), sealed: await sealJson(keys.answer, DONE_AD, body) }).catch(() => undefined);
+/** Sends the long code to the device that answered, and waits for it to say how it went. */
+export async function handOver(shown: Shown, arrival: Extract<Arrival, { kind: 'answer' }>, longCode: string, mailbox: Mailbox = ntfyMailbox(), signal?: AbortSignal, waitMs = STEP_WAIT_MS): Promise<HandOver> {
+  const sealed = await sealJson(arrival.keys.setup, V2.setupAd, { code: longCode });
+  const sent = await post(mailbox, shown.topic, 'setup', { sid: toB64(shown.sid), sealed }, signal);
+  const device = arrival.device;
+  const reply = await listenFor(
+    mailbox,
+    shown.topic,
+    sent.id,
+    waitMs,
+    async (msg) => {
+      if (!sameBytes(msg.sid, shown.sid)) return null;
+      if (msg.step === 'closed') return { closed: true } as const;
+      // A done that does not open is ignored: anyone with the topic could post one.
+      if (msg.step === 'done') return await openJson(arrival.keys.done, V2.doneAd, msg.sealed);
+      return null;
+    },
+    signal,
+  );
+  if (!reply) return { kind: 'noAnswer' };
+  if ('closed' in reply) return { kind: 'failed', message: `${device} stopped before it took the setup.` };
+  if (reply.received === true) return { kind: 'received' };
+  return { kind: 'failed', message: reply.error === 'fetch' ? `${device} could not fetch the setup. Make a new code and try again.` : `${device} could not open the setup. It may need updating.` };
 }
 
 /** The code is no longer shown (New code, the window closed). Never throws. */
-export async function closeOffer(offer: Offer, mailbox: Mailbox = ntfyMailbox()): Promise<void> {
-  await post(mailbox, offer.topic, 'closed', { sid: toB64(offer.sid) }).catch(() => undefined);
+export async function closeCode(shown: Shown, mailbox: Mailbox = ntfyMailbox()): Promise<void> {
+  await post(mailbox, shown.topic, 'closed', { sid: toB64(shown.sid) }).catch(() => undefined);
 }
 
-// ---------- The sending device ----------
+// ---------- The receiving device: Use a code ----------
 
-export class SendCodeError extends Error {
+export class CodeError extends Error {
   constructor(message: string) {
     super(message);
-    this.name = 'SendCodeError';
+    this.name = 'CodeError';
   }
 }
 
-export type SendProgress = { kind: 'looking' } | { kind: 'found'; device: string } | { kind: 'sent'; device: string };
-
-export type SendOutcome<T> =
-  | { kind: 'received'; device: string; made: T }
-  /** The receiving device answered with a problem; the copy has been deleted. */
-  | { kind: 'failed'; device: string; message: string }
-  /** No answer in two minutes; the copy is kept so the person can stop sharing it. */
-  | { kind: 'noAnswer'; device: string; made: T };
+export type ReceiveProgress = { kind: 'looking' } | { kind: 'found'; device: string } | { kind: 'opening'; device: string };
 
 /**
- * Sends a setup to the device showing `typed`. `make` makes the long code (createShare); `discard`
- * deletes its copy. Throws a SendCodeError, with a sentence for the person, when nothing was sent.
+ * Takes the setup from the device showing `typed`. `take` fetches and opens the long code that
+ * arrives (as share.ts's fetchShare) and says how that went; the sender is told. Throws a
+ * CodeError, with a sentence for the person, when nothing arrived.
  */
-export async function sendWithCode<T extends { code: string }>(opts: {
+export async function receiveWithCode(opts: {
   typed: string;
   name: string;
-  make: (signal?: AbortSignal) => Promise<T>;
-  discard: (made: T) => Promise<void>;
-  onProgress?: (p: SendProgress) => void;
+  take: (longCode: string, device: string) => Promise<DoneResult>;
+  onProgress?: (p: ReceiveProgress) => void;
   signal?: AbortSignal;
   mailbox?: Mailbox;
   /** Between looks at the mailbox, which writes its cache in batches. */
   retryMs?: number;
   waitMs?: number;
-}): Promise<SendOutcome<T>> {
+}): Promise<{ device: string; result: DoneResult }> {
   const mailbox = opts.mailbox ?? ntfyMailbox();
   const code = readShortCode(opts.typed);
-  if (!code) throw new SendCodeError(`A code has ${SHORT_CODE_LENGTH} letters and digits, like 7KQ2-M9XD.`);
+  if (!code) throw new CodeError(`A code has ${SHORT_CODE_LENGTH} letters and digits, like 7KQ2-M9XD.`);
   opts.onProgress?.({ kind: 'looking' });
   const topic = await mailboxTopic(code);
+  const aborted = () => new DOMException('aborted', 'AbortError');
 
   let chosen: { msg: Msg; time: number } | null = null;
   let anyEnded = false;
   let now: number | null = null;
   for (let look = 0; look < 3 && !chosen; look++) {
     if (look) await wait(opts.retryMs ?? 1500, opts.signal);
-    if (opts.signal?.aborted) throw new DOMException('aborted', 'AbortError');
+    if (opts.signal?.aborted) throw aborted();
     let polled;
     try {
       polled = await mailbox.poll(topic, opts.signal);
     } catch (e) {
       if (opts.signal?.aborted) throw e;
-      throw new SendCodeError('The mailbox the code uses (ntfy.sh) could not be reached. Check the internet connection and try again.');
+      throw new CodeError('The code could not be checked: ntfy.sh, which carries it, could not be reached. Check the internet connection and try again.');
     }
     now = polled.now;
     const msgs = polled.messages.map((m) => ({ msg: readMsg(m.message), time: m.time })).filter((m): m is { msg: Msg; time: number } => !!m.msg);
-    const ended = (sid: Uint8Array) => msgs.some((m) => m.msg.step !== 'offer' && m.msg.step !== 'answer' && sameBytes(m.msg.sid, sid));
+    const ended = (sid: Uint8Array) => msgs.some((m) => (m.msg.step === 'answer' || m.msg.step === 'refused' || m.msg.step === 'closed') && sameBytes(m.msg.sid, sid));
+    // The earliest offer: the real sender posts first, before anyone else could know the topic.
     const offers = msgs.filter((m) => m.msg.step === 'offer' && m.msg.share && m.msg.name);
     anyEnded = offers.length > 0;
     chosen = offers.find((m) => !ended(m.msg.sid)) ?? null;
   }
-  if (!chosen) throw new SendCodeError(anyEnded ? 'That device no longer shows that code. Ask for the new one.' : 'No device is showing that code. Check it, and that the other device is still showing it.');
-  if ((now ?? Date.now() / 1000) - chosen.time > OFFER_MAX_AGE) throw new SendCodeError('That code has run out. Ask for a new one.');
+  if (!chosen) throw new CodeError(anyEnded ? 'That code was already used, or the other device closed it. Ask for a new one.' : 'No device is showing that code. Check it, and that the other device still shows it.');
+  if ((now ?? Date.now() / 1000) - chosen.time > OFFER_MAX_AGE) throw new CodeError('That code has run out. Ask for a new one.');
 
   const offer = chosen.msg;
   const device = offer.name!;
-  opts.onProgress?.({ kind: 'found', device });
   const sid = offer.sid;
   const scalar = random(32);
   const share = x25519(scalar, await generator(code, sid));
   const k = x25519(scalar, offer.share!);
-  if (allZero(k)) throw new SendCodeError('That device’s offer could not be used. Ask for a new code.');
+  if (allZero(k)) throw new CodeError('That device’s code could not be used. Ask for a new one.');
   const me = cleanName(opts.name);
-  const keys = await deriveKeys(k, sid, { share, name: me }, { share: offer.share!, name: device });
+  const keys = await deriveKeys(k, sid, { share: offer.share!, name: device }, { share, name: me });
+  opts.onProgress?.({ kind: 'found', device });
 
-  const made = await opts.make(opts.signal);
-  const sealed = await sealJson(keys.setup, ANSWER_AD, { code: made.code });
-  let answerId: string;
+  let answered: MailMessage;
   try {
-    answerId = (await post(mailbox, topic, 'answer', { sid: toB64(sid), share: toB64(share), name: me, proof: toB64(await senderProof(keys)), sealed }, opts.signal)).id;
+    answered = await post(mailbox, topic, 'answer', { sid: toB64(sid), share: toB64(share), name: me, proof: toB64(await receiverProof(keys)) }, opts.signal);
   } catch (e) {
-    await opts.discard(made).catch(() => undefined);
     if (opts.signal?.aborted) throw e;
-    throw new SendCodeError('The setup could not be sent: the mailbox (ntfy.sh) did not take it. Try again.');
+    throw new CodeError('The code could not be answered: ntfy.sh did not take it. Try again.');
   }
-  opts.onProgress?.({ kind: 'sent', device });
 
-  // What the receiving device says, if it says anything this exchange can trust.
-  const stop = new AbortController();
-  const onAbort = () => stop.abort();
-  opts.signal?.addEventListener('abort', onAbort, { once: true });
-  const timer = setTimeout(() => stop.abort(), opts.waitMs ?? SENDER_WAIT_MS);
-  type Reply = { step: 'done'; body: Record<string, unknown> } | { step: 'refused' | 'closed' };
-  let reply: Reply | null = null;
-  const pending: Promise<void>[] = [];
-  try {
-    await mailbox.listen(
-      topic,
-      answerId,
-      (m) => {
-        const msg = readMsg(m.message);
-        if (!msg || reply || !sameBytes(msg.sid, sid)) return;
-        if (msg.step === 'refused' || msg.step === 'closed') {
-          reply = { step: msg.step };
-          stop.abort();
-        } else if (msg.step === 'done') {
-          // A done that does not open is ignored: anyone could post one.
-          pending.push(
-            openJson(keys.answer, DONE_AD, msg.sealed).then((body) => {
-              if (body && !reply) {
-                reply = { step: 'done', body };
-                stop.abort();
-              }
-            }),
-          );
-        }
-      },
-      stop.signal,
-    );
-    await Promise.all(pending);
-  } finally {
-    clearTimeout(timer);
-    opts.signal?.removeEventListener('abort', onAbort);
-  }
-  const r = reply as Reply | null;
-  if (!r) {
-    if (opts.signal?.aborted) await opts.discard(made).catch(() => undefined);
-    return { kind: 'noAnswer', device, made };
-  }
-  await opts.discard(made).catch(() => undefined);
-  if (r.step === 'done' && r.body.received === true) return { kind: 'received', device, made };
-  const message =
-    r.step === 'refused'
-      ? `${device} says the code didn’t match. Check it and try again.`
-      : r.step === 'closed'
-        ? `${device} no longer shows that code. Ask for the new one.`
-        : r.step === 'done' && r.body.error === 'fetch'
-          ? `${device} could not fetch the setup. Try again.`
-          : `${device} could not open the setup. It may need updating.`;
-  return { kind: 'failed', device, message };
+  const reply = await listenFor(
+    mailbox,
+    topic,
+    answered.id,
+    opts.waitMs ?? STEP_WAIT_MS,
+    async (msg) => {
+      if (!sameBytes(msg.sid, sid)) return null;
+      if (msg.step === 'refused') return { refused: true } as const;
+      if (msg.step === 'closed') return { closed: true } as const;
+      if (msg.step === 'setup') {
+        // A setup that does not open under this exchange's key is not from the sender.
+        const body = await openJson(keys.setup, V2.setupAd, msg.sealed);
+        return body && typeof body.code === 'string' && body.code.length <= 200 ? { code: body.code } : null;
+      }
+      return null;
+    },
+    opts.signal,
+  );
+  if (opts.signal?.aborted) throw aborted();
+  if (!reply) throw new CodeError(`${device} did not send the setup. Ask for a new code and try again.`);
+  if ('refused' in reply) throw new CodeError(`That code did not match on ${device}. Check it and ask for a new one.`);
+  if ('closed' in reply) throw new CodeError(`${device} closed the code. Ask for a new one.`);
+
+  opts.onProgress?.({ kind: 'opening', device });
+  const result = await opts.take(reply.code, device);
+  await post(mailbox, topic, 'done', { sid: toB64(sid), sealed: await sealJson(keys.done, V2.doneAd, result === 'received' ? { received: true } : { error: result }) }).catch(() => undefined);
+  return { device, result };
 }

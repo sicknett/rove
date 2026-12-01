@@ -1,158 +1,172 @@
-# Getting a setup with a short code
+# Sharing a setup with a short code (version 2)
 
-How ROVE on Apple devices passes a setup from one device to another with an 8-character code,
-set out exactly enough for the Windows app to add the same two screens ("Get a setup from
-another device" and "Send with a code") and work with Apple devices in both directions.
+How ROVE passes a setup from one device to another with an 8-character code. Windows has this
+version from 0.4.5. **The Apple app needs to move to it**: version 1 (below) had the roles the other
+way round, and the two versions do not work together.
 
-The Apple code is `apple/Rove/Rove/Sharing/SetupCodeWire.swift` (codes, topics, messages),
-`SetupMailbox.swift` (the mailbox), `SetupCodeReceiver.swift`, `SetupCodeSender.swift`, and the
-exchange in `apple/Rove/Rove/Nearby/NearbyCrypto.swift`. The checks are
-`apple/Rove/Tools/nearby_checks.sh` (with `Tools/NearbyChecks/setupcode.swift`, an independent
-Python reference in `Tools/NearbyChecks/reference.py`, and a stand-in mailbox in
-`Tools/test_ntfy.py`).
+The Windows code is `ui/src/lib/setupCode.ts`, with its checks in `ui/src/lib/setupCode.test.ts`
+(the vectors below, X25519 against the platform's own, both sides against each other through a
+stand-in mailbox) and a round trip through ntfy.sh in `setupCode.live.test.ts`
+(`ROVE_SHORT_CODE_LIVE=1`). The screens are in `ui/src/screens/settings/share.tsx`.
 
-## On Windows
+## What changes from version 1
 
-`ui/src/lib/setupCode.ts` (code, topic, exchange, mailbox, both sides) with its checks in
-`setupCode.test.ts`: the four test vectors below, X25519 against the platform's own, and both
-sides against each other through a stand-in mailbox. `setupCode.live.test.ts` runs a round trip
-through ntfy.sh (`ROVE_SHORT_CODE_LIVE=1`). The screens are in `ui/src/screens/settings/share.tsx`:
-Settings → Data → Use a code shows a short code first ("Have a longer code?" for the long one),
-and Create a code has Send with a code. Windows calls itself "Windows PC". The long code
-(45 characters, `ui/src/lib/shareCode.ts`) is unchanged and still works everywhere.
+- **The sender shows the code, the receiver types it.** One button, Create code, on the device
+  that has the setup. The long code (45 characters) is no longer shown or typed anywhere; it
+  still exists underneath, sealed inside the exchange.
+- The proof is made by the device that types the code (the receiver) and checked by the one
+  that shows it (the sender), which is still the side that gets one guess per code.
+- A new message, `setup`, carries the sealed long code from sender to receiver.
+- New labels everywhere (`v: 2`, topic salt, CPace channel, key label, additional data), so a
+  version 1 device and a version 2 device never mistake each other's messages.
+
+Unchanged: the code (alphabet, 40 bits, `XXXX-XXXX`, normalising), the ten minutes, the mailbox
+(ntfy.sh and its requests), the CPace construction, LEB128 `lv`, name cleaning, AES-256-GCM
+sealing, base 64 fields.
 
 ## What the person sees
 
-- **Receiving device** (Settings › Share your setup › Get a setup from another device, or Use a
-  setup code, or first-run setup's "Use a setup code"): a code `XXXX-XXXX`, "Waiting for the
-  other device. Good for 9:41.", **New code**, and "On the other device open Settings › Share your
-  setup, choose what to send, and type this code." Under it: "Have a longer code?" (the long-code
-  entry) and "Receive from a nearby device".
-- **Sending device** (Settings › Share your setup › Send with a code): the usual ticks for what
-  goes, then **Send with a code**, then a field for the 8 characters (the hyphen is put in as you
-  type), then Send. It shows "Looking for the device showing that code…", "Found <device>.
-  Encrypting the setup…", "Sent. Waiting for <device> to open it…", then "Sent to <device>" with
-  what was sent.
-- The receiving device then shows the usual preview (what is in it, Add or Replace).
+- **Sending device** (Settings › Share your setup): the ticks for what goes, then **Create code**.
+  It shows `XXXX-XXXX`, "On the other device, open Use a code and type this. Good for 9:41.",
+  **New code**, and what is in it. When the other device takes it: "Sending to <device>…", then
+  "Sent to <device>". Closing the window cancels the code and deletes the copy, unless the
+  setup was handed over and not yet confirmed (then: "<device> did not answer", with Stop sharing).
+- **Receiving device** (Settings › Use a code, or first-run setup): a field for the 8 characters
+  (the hyphen goes in as you type), Continue, and From a file. While it works: "Looking for the
+  device showing that code…", "Found <device>. Waiting for the setup…", "Opening the setup from
+  <device>…". Then the usual preview (what is in it, Add or Replace).
 
 ## Overview
 
 ```
-receiver                          mailbox (ntfy.sh)                       sender
+sender (shows the code)          mailbox (ntfy.sh)                 receiver (types it)
+make the long code L (PrivateBin)
 make code C, topic T = topic(C)
-POST T  offer  ─────────────────►  T
-listen on T (stream)                                     ◄──── GET T poll (since 15m)
-                                                                 pick the offer, check its age
-                                                                 make the long code L (PrivateBin)
-                                   T  ◄───────────────────────── POST T  answer (proof, sealed L)
-check proof, open L ◄────────────  T                              listen on T (stream)
-fetch L from PrivateBin, open it
-POST T  done (sealed) ──────────►  T  ──────────────────────────► read done: received
-show the preview                                                  delete the PrivateBin copy
+POST T  offer ──────────────────►  T
+listen on T                                            ◄──── GET T poll (since 15m)
+                                                             pick the offer, check its age
+                                   T  ◄───────────────────── POST T  answer (share, proof)
+check proof                                                  listen on T
+POST T  setup (sealed L) ───────►  T  ─────────────────────► open L, fetch it from PrivateBin
+listen on T                        T  ◄───────────────────── POST T  done (sealed)
+read done: delete the PrivateBin copy                        show the preview
 ```
-
-The code is never sent anywhere. It is the password of a password-authenticated key exchange
-(CPace over X25519), and, stretched, the name of the mailbox topic. Everything posted is either
-public by design (a share point, a device name, an exchange id) or sealed with AES-256-GCM under
-keys only the two devices have.
 
 ## 1. The code
 
-- Alphabet: Crockford's base 32, the long code's alphabet: `0123456789ABCDEFGHJKMNPQRSTVWXYZ`.
-- Making one: 5 random bytes (40 bits) written in that alphabet, 5 bits at a time from the most
-  significant bit (exactly `toBase32` of the long code; 40 bits give 8 characters with no
-  padding).
-- Shown as `XXXX-XXXX` (first four, a hyphen, last four).
-- Reading what was typed (`normalise`): upper-case it; drop white space and any of `- – — _ . :`;
-  read `O` as `0`, and `I` and `L` as `1`. The result must be exactly 8 characters, all from the
-  alphabet; otherwise it is not a code (U is not in the alphabet). This normalised form is what
-  every later step uses.
-- Good for ten minutes (600 s) from when the receiver posts its offer.
+As version 1: Crockford's base 32 (`0123456789ABCDEFGHJKMNPQRSTVWXYZ`), 5 random bytes written 5
+bits at a time from the most significant bit, shown `XXXX-XXXX`. Typed text is upper-cased; white
+space and `- – — _ . :` dropped; `O` read as `0`, `I` and `L` as `1`; it must then be exactly 8
+characters of the alphabet. Good for 600 s from the offer.
 
 ## 2. The mailbox and its topic
 
-- Service: `https://ntfy.sh/` (no account). The Apple debug build can point elsewhere with
-  `--debug-mailbox-base <url>`.
-- Topic: `"rove-"` followed by the lower-case hex of
-  `PBKDF2-HMAC-SHA256(password = the normalised code as ASCII, salt = "rove setup mailbox v1"
-  (ASCII), iterations = 200000, length = 16 bytes)`: 37 characters in all.
-  The stretching matters: a plain hash of 40 bits could be reversed by the mailbox in about a
-  minute on one graphics card, giving it the code, and with the code it could sit in the middle
-  of the exchange. With 200,000 rounds, working back from a topic takes about a GPU-year, far
-  beyond a code's ten minutes. (Web Crypto: `deriveBits({name: "PBKDF2", salt, iterations:
-  200000, hash: "SHA-256"}, key, 128)`.)
-- Requests used (ntfy's own API, https://docs.ntfy.sh/publish/ and /subscribe/api/):
-  - `POST /<topic>` with the message as the body (UTF-8 JSON text, never more than 4,096 bytes;
-    larger bodies become attachments on ntfy, which ROVE never sends). Answer: one JSON object,
-    `{"id", "time", "expires", "event": "message", "topic", "message"}`.
-  - `GET /<topic>/json?poll=1&since=15m`: the cached messages of the last 15 minutes, one JSON
-    object a line, then the connection closes.
-  - `GET /<topic>/json?since=<message id>`: the messages after that one, then each new message as
-    it is posted, with `{"event": "keepalive"}` lines about every 45 s.
-  Only lines with `"event": "message"` are read; their `"message"` field is the posted text and
-  `"time"` is the service's clock in seconds.
-- ntfy.sh limits each address to 60 requests at once, then one every five seconds, and keeps
-  messages 12 hours. The receiver therefore keeps one connection open rather than polling.
-  ntfy.sh writes its cache in batches, so a message posted a moment ago may be missing from a
-  poll for a second or so.
+- `https://ntfy.sh/`, no account; requests as version 1: `POST /<topic>` (body ≤ 4,096 bytes),
+  `GET /<topic>/json?poll=1&since=15m`, `GET /<topic>/json?since=<message id>` (held open;
+  reconnect after 2 s doubling to 20 s, from the last id seen). Only `"event": "message"` lines.
+- Topic: `"rove-"` + lower-case hex of `PBKDF2-HMAC-SHA256(password = the normalised code,
+  salt = "rove setup mailbox v2", iterations = 200000, length = 16 bytes)`.
 
 ## 3. Messages
 
-Every message is a JSON object with `"rove": "setup-code"`, `"v": 1` and a `"step"`. Anything
-else on the topic (another purpose, another version, plain text) is ignored. Byte fields are
-standard base 64 with padding. `sid` is always 16 bytes.
+JSON objects with `"rove": "setup-code"`, `"v": 2` and a `"step"`; anything else is ignored. Byte
+fields are standard base 64 with padding; `sid` is 16 bytes.
 
 | Step | Sent by | Fields |
 |---|---|---|
-| `offer` | receiver | `sid` (16 random bytes, new for each code), `share` (32 bytes), `name` |
-| `answer` | sender | `sid` (the offer's), `share` (32 bytes), `name`, `proof` (32 bytes), `sealed` |
-| `done` | receiver | `sid`, `sealed` |
-| `refused` | receiver | `sid`: an answer's proof did not pass; this code is finished |
-| `closed` | receiver | `sid`: the code is no longer shown (New code, the screen left, the ten minutes over) |
+| `offer` | sender | `sid` (16 random bytes, new for each code), `share` (32 bytes), `name` |
+| `answer` | receiver | `sid` (the offer's), `share` (32 bytes), `name`, `proof` (32 bytes) |
+| `setup` | sender | `sid`, `sealed` (the long code) |
+| `done` | receiver | `sid`, `sealed` (how it went) |
+| `refused` | sender | `sid`: an answer's proof did not pass; this code is finished |
+| `closed` | sender | `sid`: the code is no longer shown (New code, window closed, ten minutes over) |
 
-`name` is the device's name as shown to the other person ("Living room Apple TV", "iPhone"):
-trimmed of white space, with control characters removed, at most 80 characters, never empty.
-Clean your own name the same way before using it, because both sides put the names in what the
-proofs cover.
-
-Example offer:
-
-```json
-{"name":"Apple TV","rove":"setup-code","share":"4BiaJIuWyoxWQKOOrd5mnk3XU9+uT6LiyB8RNhlOGiE=","sid":"ZvVqiNxxV6qo0u4g8EO7RQ==","step":"offer","v":1}
-```
+`name`: trimmed, control characters removed, at most 80 characters, never empty ("Windows PC",
+"iPhone"). Both sides put the names in the proofs, so clean your own the same way.
 
 ## 4. The exchange (CPace over X25519)
 
-The same construction as Send to a device nearby (`NearbyCrypto.swift`), with its own channel
-name and key label, so a share made for one never fits the other.
+`lv(x)` is `x` with its length in front as LEB128.
 
-`lv(x)` is `x` with its length in front as LEB128 (one byte for anything under 128 bytes).
+1. **Generator.** `dsi = lv("CPace255")`, `prs = lv(code)`, `pad` = `max(0, 128 − len(dsi) −
+   len(prs) − 1)` zero bytes: `h = SHA-512(dsi ‖ prs ‖ lv(pad) ‖ lv("ROVE setup code 2") ‖
+   lv(sid))`. First 32 bytes, `r[31] &= 0x7F`, little-endian mod p = 2²⁵⁵ − 19, Elligator 2 to
+   Curve25519 (RFC 9380 §6.7.1, Z = 2), u-coordinate as 32 bytes little-endian: G.
+2. **Shares.** Each side picks 32 random bytes `s`; its share is `X25519(s, G)`.
+3. **Secret.** `K = X25519(s, their share)`; all zero is a failure (for the sender: a wrong code).
+4. **Keys.** Sender = the device that shows the code; receiver = the one that types it.
+   `transcript = lv(sid) ‖ lv(senderShare) ‖ lv(senderName) ‖ lv(receiverShare) ‖
+   lv(receiverName)`. `isk = SHA-512(lv("CPace255_ISK") ‖ lv(K) ‖ transcript)`.
+   `okm = HKDF-SHA256(ikm = isk, salt = sid, info = "ROVE setup code keys 2", length = 96)`:
+   bytes 0–31 `proveReceiver`, 32–63 `setup`, 64–95 `done`.
+5. **Receiver's proof** (in `answer`): `HMAC-SHA256(key = proveReceiver, "receiver" ‖ transcript)`.
+6. **Sealed parts.** AES-256-GCM, random 12-byte nonce, `sealed = base64(nonce ‖ ciphertext ‖ tag)`.
+   - `setup`: key `setup`, additional data `"ROVE setup code setup 2"`, plaintext
+     `{"code":"<the long code, with hyphens>"}`.
+   - `done`: key `done`, additional data `"ROVE setup code done 2"`, plaintext
+     `{"received":true}`, `{"error":"fetch"}` or `{"error":"notASetup"}`.
 
-1. **Starting point.** With `dsi = lv("CPace255")` and `prs = lv(code)` (the 8 normalised ASCII
-   characters), `pad` = `max(0, 128 − len(dsi) − len(prs) − 1)` zero bytes:
-   `h = SHA-512(dsi ‖ prs ‖ lv(pad) ‖ lv("ROVE setup code 1") ‖ lv(sid))`. Take its first 32
-   bytes, clear the top bit of the last (`r[31] &= 0x7F`), read them little-endian as a number
-   modulo p = 2²⁵⁵ − 19, and map it to Curve25519 with Elligator 2 (RFC 9380 §6.7.1,
-   `map_to_curve_elligator2` with Z = 2), keeping the u-coordinate as 32 bytes little-endian:
-   that is the generator G.
-2. **Shares.** Each side picks 32 random bytes `s` and its share is `X25519(s, G)`.
-3. **Secret.** `K = X25519(s, their share)`. An all-zero result (a share of low order) is a
-   failure: for the receiver it counts as a wrong code.
-4. **Keys.** `transcript = lv(sid) ‖ lv(senderShare) ‖ lv(senderName) ‖ lv(receiverShare) ‖
-   lv(receiverName)` (names as UTF-8). `isk = SHA-512(lv("CPace255_ISK") ‖ lv(K) ‖ transcript)`.
-   `okm = HKDF-SHA256(ikm = isk (64 bytes), salt = sid, info = "ROVE setup code keys 1",
-   length = 128)`: bytes 0–31 `proveSender`, 32–63 `proveReceiver` (unused here), 64–95 `setup`,
-   96–127 `answer`.
-5. **Sender's proof.** `HMAC-SHA256(key = proveSender, "sender" ‖ transcript)`, 32 bytes.
-6. **Sealed parts.** AES-256-GCM with a random 12-byte nonce; `sealed` is
-   `base64(nonce ‖ ciphertext ‖ 16-byte tag)`.
-   - In `answer`: key `setup`, additional data `"ROVE setup code answer 1"`, plaintext
-     `{"code":"<the long code, as shown with hyphens>"}`.
-   - In `done`: key `answer`, additional data `"ROVE setup code done 1"`, plaintext
-     `{"received":true}`, or `{"error":"fetch"}` (the copy could not be fetched) or
-     `{"error":"notASetup"}` (it could not be opened or read).
+Test vectors for version 2 (same codes and `sid`s as version 1's):
 
-Test vectors (from the checks; `sid` and the generator in hex):
+| Code | Topic | sid | Generator G |
+|---|---|---|---|
+| `7KQ2M9XD` | `rove-abfb62d39ddde79d75a03f2206c0ad6a` | `50fd9a063c1abff00e30d91bf5f9a084` | `324ecd07fd322b18886c75d55b68f9d058164ba2a14b7b504751cb7ed1ee145b` |
+| `00000000` | `rove-71f3f468b6417217b8ac12ad8268dc59` | `ab737d51acc5fe65b3214cde4acc7b95` | `6c175fe8e3b222f2095be354bd2f2dea29f759526c5f717d2c09c74a752dee09` |
+| `ZZZZZZZZ` | `rove-ec0254e730667f57a53350de4c3e2533` | `5bb377b09cd0604e6ec63a0288d3150e` | `aa8818280338861bba8660020ee82867ab9cc0ec0045dbad05fba11b9b73df2c` |
+| `7KQ2M9XE` | `rove-7a1affcdf756ebebe2d3add9673ccde4` | `270e87afb7f946d51b4e342ecd1c325f` | `b4ed8d6c7187c7280600b61c5e8173202d9535cbde3f5a09ea1b768b959b2f6b` |
+
+With version 1's labels (`"rove setup mailbox v1"`, `"ROVE setup code 1"`) the Windows code
+reproduces the Apple app's version 1 vectors exactly, which checks the shared construction.
+
+## 5. The sending device (shows the code)
+
+1. Make the long code from what is ticked (sealed, kept at paste.unredacted.org or
+   privatebin.net, delete token in memory). Then make a code, derive the topic, pick `sid` and a
+   scalar, post the `offer`. If the post fails, say "No internet" with Try again.
+2. Listen from the offer's id. Ignore everything but an `answer` with this `sid` and a well-formed
+   `name`, `share` and `proof`. The first one is the code's only guess.
+   - Proof fails (or the share gives all zeros): post `refused`, make a new code at once, say
+     "Someone typed a code that did not match. Here is a new one."
+   - Proof passes: post `setup`, then listen from its id for up to 120 s for this `sid`:
+     a `done` that opens under `done` → `received: true`: delete the copy, "Sent to <device>";
+     with an error, or `closed`: say so; a `done` that does not open is ignored; nothing in
+     120 s: keep the copy, say the device did not answer, offer Stop sharing.
+3. After 600 s with no answer post `closed` ("The code ran out", New code). New code or closing
+   the window also posts `closed`; closing deletes the copy unless it was handed over.
+
+## 6. The receiving device (types the code)
+
+1. Normalise what was typed; if it is not 8 characters, say so without any request.
+2. `GET /<topic>/json?poll=1&since=15m`; if no offer, look twice more 1.5 s apart.
+3. Take the **earliest** `offer` whose `sid` has no `answer`, `refused` or `closed` on the topic
+   (an answer means someone already used the code). None at all: "No device is showing that
+   code". Only used ones: "That code was already used, or the other device closed it". Older
+   than 630 s by the service's clock (the poll's HTTP `Date`, else this device's): "run out".
+4. Compute the keys, post the `answer`, listen from its id for up to 120 s for this `sid`:
+   `setup` that opens under `setup` and holds `code` → go on; one that does not open is ignored;
+   `refused` → the code did not match; `closed` → the other device closed it; nothing → it did
+   not send the setup.
+5. Fetch and open the long code exactly as typing it used to (`shareCode.ts`, `share.ts`), post
+   `done` with `{"received":true}` or the error, and show the preview.
+
+## 7. What it protects against
+
+As version 1. The mailbox sees topics, timings, names, shares and ciphertext; a recording gives
+nothing to test codes against offline. Posting needs the topic, which needs the code (or a
+GPU-year of PBKDF2 within ten minutes), and then gets one guess: the sender takes one answer per
+code and a wrong one ends it. Only the device whose proof passed can open `setup`; a forged
+`refused` or `closed` can only make a side give up; a forged `done` or `setup` does not open.
+Every message carries the code's own `sid`, and the keys cover the `sid`, both shares and both
+names.
+
+## Version 1 (Apple app before this)
+
+The receiving device showed the code and the sending device typed it; the sender's `answer`
+carried the proof (`HMAC(proveSender, "sender" ‖ transcript)`, `okm` bytes 0–31, 128 bytes long
+with `setup` at 64–95 and `answer` at 96–127) and the sealed long code
+(`"ROVE setup code answer 1"`); the receiver's `done` used key `answer` and
+`"ROVE setup code done 1"`. Labels: `v: 1`, salt `"rove setup mailbox v1"`, channel
+`"ROVE setup code 1"`, info `"ROVE setup code keys 1"`. Its vectors:
 
 | Code | Topic | sid | Generator G |
 |---|---|---|---|
@@ -160,54 +174,3 @@ Test vectors (from the checks; `sid` and the generator in hex):
 | `00000000` | `rove-0672b773294fea3d9ecc959098cc1b99` | `ab737d51acc5fe65b3214cde4acc7b95` | `f3059455cf625add3478e583868de9a6caffe33ab910ca17ce23955ea13f9e5f` |
 | `ZZZZZZZZ` | `rove-47a55aa4488fc63fbc7db2ab8f1ee741` | `5bb377b09cd0604e6ec63a0288d3150e` | `3994ac70b22ccb8e20ec0b5e393c0f4462d60cbd9f6ccfc55dfa5cdece46bf38` |
 | `7KQ2M9XE` | `rove-8444e510a7e59db591ab5e945ff0c199` | `270e87afb7f946d51b4e342ecd1c325f` | `eee6d10809c4272ca2dd340ec0311de998755ec2b4286672086ede9d3ca5eb68` |
-
-## 5. The receiving device
-
-1. Make a code, show it, derive the topic, pick `sid` and a scalar, post the `offer`. If the post
-   fails, show "No internet" with Try again.
-2. Open `GET /<topic>/json?since=<the offer's id>` and read messages. Reconnect when it drops
-   (after 2 s, doubling to at most 20 s), from the last message id seen.
-3. Ignore everything that is not an `answer` with this offer's `sid` and well-formed `name`,
-   `share`, `proof` and `sealed`. The first such answer is the code's only guess: stop listening.
-   - Compute the keys. If the share fails or the proof does not verify: post `refused`, then make
-     a new code at once and say "That code didn’t match. Here is a new one."
-   - If the proof passes but `sealed` does not open, or does not hold a long code: post `done`
-     with `{"error":"notASetup"}`, say so.
-   - Otherwise fetch and open the long code exactly as typing it would (`shareCode.ts`,
-     `share.ts`), then post `done` with `{"received":true}` (or the error) and show the preview.
-4. After 600 s with no answer, stop listening, post `closed`, and show "The code ran out" with
-   New code. New code or leaving the screen also posts `closed` for the old code.
-
-## 6. The sending device
-
-1. Normalise the typed code (step 1); if it is not 8 characters, say so without any request.
-2. Derive the topic, `GET /<topic>/json?poll=1&since=15m`. If no offer is found, look twice more
-   1.5 s apart (ntfy's cache batching), then say "No device is showing that code". A mistyped
-   code therefore costs the receiving device nothing: it reads a different, empty topic.
-3. Choose the **earliest** `offer` whose `sid` has no later `done`, `refused` or `closed` on the
-   topic. (The real receiver posts first, before anyone else could know the topic.) If the only
-   offers are ended, say the device "no longer shows that code". If the chosen offer is older than
-   630 s by the service's clock (the HTTP `Date` header of the poll, or this device's clock), say
-   the code has run out.
-4. Make the long code from what is ticked, as Create a code does (sealed and kept at
-   paste.unredacted.org or privatebin.net, with that service's delete token kept in memory).
-5. Post the `answer`, then listen from its id for up to 120 s for a reply with this `sid`:
-   - `done` that opens under `answer` with `received: true`: delete the PrivateBin copy with its
-     delete token, and show "Sent to <device>".
-   - `done` with an error, `refused` or `closed`: delete the copy, say what happened.
-   - A `done` that does not open is ignored (anyone could post one).
-   - Nothing in 120 s: keep the copy (offer Stop sharing) and say the device did not answer.
-
-## 7. What it protects against
-
-- **The mailbox, or anyone reading the topic:** sees topics, timings, device names, share points
-  and ciphertext. CPace means a recording gives nothing to test codes against offline; the long
-  code inside is sealed under a key made from the exchange.
-- **Someone posting to the topic:** first they need the topic, which takes the code (or a
-  GPU-year of PBKDF2 against the topic within ten minutes). With it they get one guess: the
-  receiver takes one answer per code and a wrong one ends the code. Forged `refused` or `closed`
-  messages can only make the sender give up; a forged `done` does not open.
-- **Replays:** every message carries the offer's `sid`, new for each code, and the keys cover the
-  `sid`, both shares and both names, so nothing from another exchange fits.
-- **Other purposes:** the `rove`/`v`/`step` labels, the CPace channel "ROVE setup code 1", the key
-  label and the AES additional data all differ from Send to a device nearby's.

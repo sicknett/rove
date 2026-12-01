@@ -15,24 +15,22 @@ vi.mock('./native', () => ({
   },
 }));
 
-const { ntfyMailbox, postOffer, sendDone, sendWithCode, showShortCode, waitForAnswer } = await import('./setupCode');
+const { handOver, ntfyMailbox, receiveWithCode, showCode, showShortCode, waitForReceiver } = await import('./setupCode');
 
 const live = !!(globalThis as { process?: { env: Record<string, string | undefined> } }).process?.env.ROVE_SHORT_CODE_LIVE;
 
 describe.skipIf(!live)('the short code through ntfy.sh', () => {
-  it('carries a long code from one side to the other and back comes received', async () => {
+  it('Create code on one side, typed on the other: the long code arrives and back comes received', async () => {
     const mailbox = ntfyMailbox();
     const longCode = '1A9F3-K2ABC-DEFGH-JKMNP-QRSTV-WXYZ0-12345-67890-ABCDE';
-    const offer = await postOffer('Test receiver', mailbox);
-    const answer = waitForAnswer(offer, mailbox);
-    const discard = vi.fn(async () => undefined);
-    const progress: string[] = [];
-    const sent = sendWithCode({ typed: showShortCode(offer.code), name: 'Test sender', make: async () => ({ code: longCode }), discard, onProgress: (p) => progress.push(p.kind), mailbox });
-    const got = await answer;
-    expect(got).toMatchObject({ kind: 'answer', from: 'Test sender', longCode });
-    if (got?.kind === 'answer') await sendDone(offer, got.keys, 'received', mailbox);
-    expect(await sent).toMatchObject({ kind: 'received', device: 'Test receiver' });
-    expect(progress).toEqual(['looking', 'found', 'sent']);
-    expect(discard).toHaveBeenCalledOnce();
+    const shown = await showCode('Test sender', mailbox);
+    const sending = (async () => {
+      const arrival = await waitForReceiver(shown, mailbox);
+      return arrival?.kind === 'answer' ? handOver(shown, arrival, longCode, mailbox) : arrival;
+    })();
+    const take = vi.fn(async () => 'received' as const);
+    expect(await receiveWithCode({ typed: showShortCode(shown.code), name: 'Test receiver', take, mailbox })).toEqual({ device: 'Test sender', result: 'received' });
+    expect(take).toHaveBeenCalledWith(longCode, 'Test sender');
+    expect(await sending).toEqual({ kind: 'received' });
   }, 60_000);
 });

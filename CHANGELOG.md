@@ -3,6 +3,26 @@
 All notable changes to ROVE. Dates are when the change was made. Screenshots live in
 `docs/screenshots/` and are linked from the entry that introduced the screen.
 
+## 0.4.5 — 2026-12-01
+
+**Changed**
+- One code, 8 characters, made by the device that has the setup: Share your setup → Create code
+  shows it, and the other device types it under Use a code. The 45-character code is gone, and
+  so is Send with a code. The code is cancelled, and the copy behind it deleted, when the window
+  closes with nobody having taken it.
+- This is version 2 of the short-code protocol (docs/apple/short-code.md, with new test
+  vectors). ROVE on Apple devices still speaks version 1, so the two do not work together until
+  the Apple app is updated.
+
+**Checked**
+- Version 1's Apple test vectors still match with version 1's labels; version 2's vectors are
+  pinned in the tests. Both sides against each other, including a forged answer (refused, and the
+  code ends), a setup that does not open, a closed code and one that ran out. Through ntfy.sh:
+  Create code in the page, taken by a stand-in receiver, which got the long code, and the page
+  showed "Sent to"; a code shown by a stand-in sender, typed into Use a code in the page, which
+  got the long code and told the sender its copy could not be fetched (a copy that did not exist).
+  1,701 tests pass; type check clean.
+
 ## 0.4.4 — 2026-12-01
 
 **Added**

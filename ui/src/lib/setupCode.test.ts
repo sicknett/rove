@@ -1,16 +1,16 @@
-// The short code (setupCode.ts): the vectors ROVE on Apple devices checks against, and both sides
-// of the exchange against each other through a stand-in mailbox.
+// The short code (setupCode.ts): the construction against the Apple app's test vectors, and both
+// sides of the exchange against each other through a stand-in mailbox.
 
 import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('./native', () => ({ nativeFetch: async () => ({ status: 500, url: '', headers: {}, body: '' }) }));
 
-const { cleanName, closeOffer, fromHex, generator, lv, mailboxTopic, makeShortCode, postOffer, readShortCode, sendDone, sendWithCode, showShortCode, toB64, toHex, waitForAnswer, x25519 } = await import('./setupCode');
-const filled = (n: number, v = 0) => toB64(new Uint8Array(n).fill(v));
+const { cleanName, closeCode, fromHex, generator, handOver, LABELS, lv, mailboxTopic, makeShortCode, readShortCode, receiveWithCode, showCode, showShortCode, toB64, toHex, waitForReceiver, x25519 } = await import('./setupCode');
 type Mailbox = import('./setupCode').Mailbox;
 type MailMessage = import('./setupCode').MailMessage;
+const filled = (n: number, v = 0) => toB64(new Uint8Array(n).fill(v));
 
-/** From the Apple app's checks (docs/apple/short-code.md). */
+/** From the Apple app's checks (version 1 labels; version 2 uses the same construction with its own). */
 const VECTORS = [
   { code: '7KQ2M9XD', topic: 'rove-2d3e815002f69a59d788a9fbf881412e', sid: '50fd9a063c1abff00e30d91bf5f9a084', g: 'f72c96669d07a645c7b1f4eed890195f7df07e680c228ea95050e0cff214d376' },
   { code: '00000000', topic: 'rove-0672b773294fea3d9ecc959098cc1b99', sid: 'ab737d51acc5fe65b3214cde4acc7b95', g: 'f3059455cf625add3478e583868de9a6caffe33ab910ca17ce23955ea13f9e5f' },
@@ -46,7 +46,7 @@ function memoryMailbox() {
       });
     },
   };
-  return { mailbox, topics, steps: (topic: string) => (topics.get(topic) ?? []).map((m) => JSON.parse(m.message).step as string) };
+  return { mailbox, steps: (topic: string) => (topics.get(topic) ?? []).map((m) => JSON.parse(m.message).step as string) };
 }
 
 const longCode = '1A9F3-K2ABC-DEFGH-JKMNP-QRSTV-WXYZ0-12345-67890-ABCDE';
@@ -68,10 +68,23 @@ describe('the short code', () => {
     expect(readShortCode('7KQ2M9XDD')).toBeNull();
   });
 
-  it('names the same mailbox topic and makes the same generator as the Apple app', async () => {
+  it('builds topics and generators exactly as the Apple app (its version 1 vectors)', async () => {
     for (const v of VECTORS) {
-      expect(await mailboxTopic(v.code)).toBe(v.topic);
-      expect(toHex(await generator(v.code, fromHex(v.sid)))).toBe(v.g);
+      expect(await mailboxTopic(v.code, LABELS[1].salt)).toBe(v.topic);
+      expect(toHex(await generator(v.code, fromHex(v.sid), LABELS[1].channel))).toBe(v.g);
+    }
+  });
+
+  it('version 2 uses its own topic and generator, so the versions never meet (the vectors in docs/apple/short-code.md)', async () => {
+    const V2 = [
+      ['rove-abfb62d39ddde79d75a03f2206c0ad6a', '324ecd07fd322b18886c75d55b68f9d058164ba2a14b7b504751cb7ed1ee145b'],
+      ['rove-71f3f468b6417217b8ac12ad8268dc59', '6c175fe8e3b222f2095be354bd2f2dea29f759526c5f717d2c09c74a752dee09'],
+      ['rove-ec0254e730667f57a53350de4c3e2533', 'aa8818280338861bba8660020ee82867ab9cc0ec0045dbad05fba11b9b73df2c'],
+      ['rove-7a1affcdf756ebebe2d3add9673ccde4', 'b4ed8d6c7187c7280600b61c5e8173202d9535cbde3f5a09ea1b768b959b2f6b'],
+    ];
+    for (const [i, v] of VECTORS.entries()) {
+      expect(await mailboxTopic(v.code)).toBe(V2[i][0]);
+      expect(toHex(await generator(v.code, fromHex(v.sid)))).toBe(V2[i][1]);
     }
   });
 
@@ -100,76 +113,75 @@ describe('the short code', () => {
   });
 });
 
-describe('sending and receiving', () => {
-  const sendFrom = (mailbox: Mailbox, typed: string, over: Partial<Parameters<typeof sendWithCode>[0]> = {}) => {
-    const discard = vi.fn(async () => undefined);
+describe('Create code on one device, the code typed on the other', () => {
+  /** The sending side, as the Create code window runs it. */
+  async function sender(mailbox: Mailbox, name = 'Windows PC') {
+    const shown = await showCode(name, mailbox);
+    const done = (async () => {
+      const arrival = await waitForReceiver(shown, mailbox);
+      if (arrival?.kind !== 'answer') return arrival;
+      return { device: arrival.device, ...(await handOver(shown, arrival, longCode, mailbox, undefined, 2000)) };
+    })();
+    return { shown, done };
+  }
+  const receiver = (mailbox: Mailbox, typed: string, result: 'received' | 'fetch' | 'notASetup' = 'received', over = {}) => {
+    const take = vi.fn(async () => result);
     const progress: string[] = [];
-    const out = sendWithCode({ typed, name: 'Windows PC', make: async () => ({ code: longCode }), discard, onProgress: (p) => progress.push(p.kind), mailbox, retryMs: 1, waitMs: 2000, ...over });
-    return { out, discard, progress };
+    const out = receiveWithCode({ typed, name: 'iPhone', take, onProgress: (p) => progress.push(p.kind), mailbox, retryMs: 1, waitMs: 2000, ...over });
+    return { out, take, progress };
   };
 
-  it('carries the long code across, and the sender hears it arrived and deletes the copy', async () => {
+  it('carries the setup across, and the sender hears it arrived', async () => {
     const { mailbox, steps } = memoryMailbox();
-    const offer = await postOffer('Living room Apple TV', mailbox);
-    const answer = waitForAnswer(offer, mailbox);
-    const { out, discard, progress } = sendFrom(mailbox, showShortCode(offer.code).toLowerCase());
-    const got = await answer;
-    expect(got).toMatchObject({ kind: 'answer', from: 'Windows PC', longCode });
-    if (got?.kind !== 'answer') return;
-    await sendDone(offer, got.keys, 'received', mailbox);
-    expect(await out).toMatchObject({ kind: 'received', device: 'Living room Apple TV' });
-    expect(progress).toEqual(['looking', 'found', 'sent']);
-    expect(discard).toHaveBeenCalledOnce();
-    expect(steps(offer.topic)).toEqual(['offer', 'answer', 'done']);
+    const { shown, done } = await sender(mailbox);
+    const { out, take, progress } = receiver(mailbox, showShortCode(shown.code).toLowerCase());
+    expect(await out).toEqual({ device: 'Windows PC', result: 'received' });
+    expect(take).toHaveBeenCalledWith(longCode, 'Windows PC');
+    expect(progress).toEqual(['looking', 'found', 'opening']);
+    expect(await done).toEqual({ device: 'iPhone', kind: 'received' });
+    expect(steps(shown.topic)).toEqual(['offer', 'answer', 'setup', 'done']);
   });
 
-  it('tells the sender when the receiving device could not fetch it', async () => {
+  it('tells the sender when the setup could not be fetched', async () => {
     const { mailbox } = memoryMailbox();
-    const offer = await postOffer('iPhone', mailbox);
-    const answer = waitForAnswer(offer, mailbox);
-    const { out } = sendFrom(mailbox, offer.code);
-    const got = await answer;
-    if (got?.kind === 'answer') await sendDone(offer, got.keys, 'fetch', mailbox);
-    expect(await out).toMatchObject({ kind: 'failed', message: 'iPhone could not fetch the setup. Try again.' });
+    const { shown, done } = await sender(mailbox);
+    await receiver(mailbox, shown.code, 'fetch').out;
+    expect(await done).toMatchObject({ kind: 'failed', message: 'iPhone could not fetch the setup. Make a new code and try again.' });
   });
 
-  it('a wrong guess at the topic (the code known, the exchange not) is refused and ends the code', async () => {
+  it('an answer without the code (the topic known, the exchange not) is refused and ends the code', async () => {
     const { mailbox, steps } = memoryMailbox();
-    const offer = await postOffer('iPad', mailbox);
-    const answer = waitForAnswer(offer, mailbox);
-    // Someone with the topic but a different password for the exchange: their proof cannot pass.
-    const [{ message }] = (await mailbox.poll(offer.topic)).messages;
-    const forged = { ...JSON.parse(message), step: 'answer', name: 'Mallory', proof: filled(32, 1), sealed: filled(40) };
-    await mailbox.post(offer.topic, JSON.stringify(forged));
-    expect(await answer).toEqual({ kind: 'refused' });
-    expect(steps(offer.topic)).toEqual(['offer', 'answer', 'refused']);
+    const { shown, done } = await sender(mailbox);
+    const [{ message }] = (await mailbox.poll(shown.topic)).messages;
+    await mailbox.post(shown.topic, JSON.stringify({ ...JSON.parse(message), step: 'answer', name: 'Mallory', share: filled(32, 9), proof: filled(32, 1) }));
+    expect(await done).toEqual({ kind: 'refused' });
+    expect(steps(shown.topic)).toEqual(['offer', 'answer', 'refused']);
+    // And the real receiver, coming after, is told the code is used up.
+    await expect(receiver(mailbox, shown.code).out).rejects.toThrow('already used');
   });
 
-  it('the sender ignores a done it cannot open, and keeps the copy when nothing answers', async () => {
+  it('the receiver ignores a setup it cannot open', async () => {
     const { mailbox } = memoryMailbox();
-    const offer = await postOffer('Apple TV', mailbox);
-    const { out, discard, progress } = sendFrom(mailbox, offer.code, { waitMs: 600 });
-    await vi.waitFor(() => expect(progress).toContain('sent'));
-    await mailbox.post(offer.topic, JSON.stringify({ rove: 'setup-code', v: 1, step: 'done', sid: toB64(offer.sid), sealed: filled(40) }));
-    expect(await out).toMatchObject({ kind: 'noAnswer', device: 'Apple TV' });
-    expect(discard).not.toHaveBeenCalled();
+    const shown = await showCode('Windows PC', mailbox);
+    const { out, progress } = receiver(mailbox, shown.code, 'received', { waitMs: 400 });
+    await vi.waitFor(() => expect(progress).toContain('found'));
+    await mailbox.post(shown.topic, JSON.stringify({ rove: 'setup-code', v: 2, step: 'setup', sid: toB64(shown.sid), sealed: filled(40) }));
+    await expect(out).rejects.toThrow('did not send the setup');
   });
 
-  it('a code nobody shows, or one that was closed, says so before anything is made', async () => {
+  it('a code nobody shows, one that was closed, or a mistyped one says so', async () => {
     const { mailbox } = memoryMailbox();
-    const make = vi.fn(async () => ({ code: longCode }));
-    await expect(sendFrom(mailbox, '7KQ2-M9XD', { make }).out).rejects.toThrow('No device is showing that code');
-    const offer = await postOffer('Apple TV', mailbox);
-    await closeOffer(offer, mailbox);
-    await expect(sendFrom(mailbox, offer.code, { make }).out).rejects.toThrow('no longer shows that code');
-    await expect(sendFrom(mailbox, '7KQ2', { make }).out).rejects.toThrow('8 letters and digits');
-    expect(make).not.toHaveBeenCalled();
+    await expect(receiver(mailbox, '7KQ2-M9XD').out).rejects.toThrow('No device is showing that code');
+    const shown = await showCode('Windows PC', mailbox);
+    await closeCode(shown, mailbox);
+    await expect(receiver(mailbox, shown.code).out).rejects.toThrow('already used, or the other device closed it');
+    await expect(receiver(mailbox, '7KQ2').out).rejects.toThrow('8 letters and digits');
   });
 
   it('a code that ran out posts closed', async () => {
     const { mailbox, steps } = memoryMailbox();
-    const offer = await postOffer('Apple TV', mailbox);
-    expect(await waitForAnswer({ ...offer, until: Date.now() + 20 }, mailbox)).toEqual({ kind: 'expired' });
-    expect(steps(offer.topic)).toEqual(['offer', 'closed']);
+    const shown = await showCode('Windows PC', mailbox);
+    expect(await waitForReceiver({ ...shown, until: Date.now() + 20 }, mailbox)).toEqual({ kind: 'expired' });
+    expect(steps(shown.topic)).toEqual(['offer', 'closed']);
   });
 });
