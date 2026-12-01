@@ -21,6 +21,7 @@ Screenshots: [`docs/screenshots`](docs/screenshots).
 - [x] Catalogs that need a required extra stay off Home; search catalogs feed Search
 
 - [~] Share your setup: choose each addon, collection, settings group, profile, key and server; save as a file; the receiver chooses what to take and adds or replaces (live with made-up data; not yet between two PCs)
+- [~] Short code (8 characters) between Windows and Apple devices: Use a code shows one, Send with a code sends to one; same protocol as ROVE on Apple devices (spec vectors pass; round trip through ntfy.sh checked; not yet tried against a real Apple device)
 ## 1b. Media servers (like Strand and Infuse)
 - [~] Jellyfin and Emby: sign in (password or Quick Connect), libraries as rows and catalogs, direct play, progress reported to the server
 - [~] Plex: sign in with a Plex account (PIN link), pick a server, best address found automatically, libraries, direct play, timeline reported to Plex

@@ -3,6 +3,22 @@
 All notable changes to ROVE. Dates are when the change was made. Screenshots live in
 `docs/screenshots/` and are linked from the entry that introduced the screen.
 
+## 0.4.4 — 2026-12-01
+
+**Added**
+- Share a setup with an 8-character code, the same as ROVE on Mac, iPhone, iPad and Apple TV.
+  Settings → Data → Use a code now shows a code (good for ten minutes) for another device to send
+  to; Share your setup has Send with a code, where you type the code the other device shows. The
+  long code still works ("Have a longer code?").
+
+**Checked**
+- The Apple app's four test vectors (mailbox topic and exchange generator) match; X25519 matches
+  the platform's own; both sides against each other, including a wrong guess, a forged reply and
+  a code that ran out. Through ntfy.sh itself: the page sent a real setup (built-in collections
+  and Home layout only) to a stand-in receiver, which got the long code and said so, and the copy
+  was deleted; a code sent to the page arrived and its failure was reported back. Not yet tried
+  with a real Apple device. 1,700 tests pass; type check clean.
+
 ## 0.4.3 — 2026-11-30
 
 **Fixed**

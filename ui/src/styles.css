@@ -201,6 +201,8 @@ kbd { font: 600 12px/1 inherit; padding: 4px 7px; border-radius: 6px; background
 .share-entry { display: block; width: 100%; margin: 0 0 8px; padding: 11px 14px; resize: none; border: 0; outline: none; border-radius: var(--radius); background: rgba(255, 255, 255, 0.06); box-shadow: inset 0 0 0 1px var(--line); font-family: 'Cascadia Mono', Consolas, ui-monospace, monospace; font-size: 15px; line-height: 1.6; letter-spacing: 0.03em; text-transform: uppercase; }
 .share-entry::placeholder { color: var(--ink-4); }
 .share-entry:focus { background: rgba(255, 255, 255, 0.08); box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--accent) 70%, transparent); }
+.share-code--short { font-size: 34px; line-height: 1.4; letter-spacing: 0.08em; text-align: center; }
+.share-entry--short { font-size: 22px; letter-spacing: 0.12em; text-align: center; }
 .share-entry.has-error { box-shadow: inset 0 0 0 1.5px rgba(229, 72, 77, 0.7); }
 /* What goes into a shared setup, or is taken from one: ticks divided by lines, each with what it holds under its name. Flat: no row is a box. */
 .share-choices { margin: 0 0 14px; border-top: 1px solid var(--line); }

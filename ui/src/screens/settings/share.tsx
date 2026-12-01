@@ -31,7 +31,8 @@ import {
   type SharePart,
 } from '../../lib/share';
 import { applyShare, noteText, planShare, readThisPc, type ApplyMode, type ShareReport, type TakeChoice, type ThisPc } from '../../lib/shareApply';
-import { CODE_LENGTH, groupCode, tidyCode } from '../../lib/shareCode';
+import { CODE_LENGTH, groupCode, ShareCodeError, tidyCode } from '../../lib/shareCode';
+import { closeOffer, postOffer, readShortCode, SendCodeError, sendDone, sendWithCode, SHORT_CODE_LENGTH, showShortCode, THIS_DEVICE, waitForAnswer, type DoneResult, type Offer, type SendOutcome, type SendProgress } from '../../lib/setupCode';
 import { Button, Dialog, Segmented, Select, Switch } from '../../ui/controls';
 import { toast } from '../../ui/toast';
 import { count } from './format';
@@ -258,10 +259,11 @@ export function CreateCodeDialog({ open, onClose }: { open: boolean; onClose: ()
   const [pc, setPc] = useState<ShareContents | null>(null);
   const [ticks, setTicks] = useState<Ticks>(STARTING_TICKS);
   const [made, setMade] = useState<CreatedShare | null>(null);
+  const [byCode, setByCode] = useState(false);
   const [busy, setBusy] = useState<'making' | 'saving' | 'stopping' | null>(null);
   const [error, setError] = useState<string | null>(null);
   const abort = useRef<AbortController | null>(null);
-  useStepFocus(made ? 'made' : pc ? 'choose' : 'reading', open);
+  useStepFocus(made ? 'made' : byCode ? 'send' : pc ? 'choose' : 'reading', open);
 
   useEffect(() => {
     if (!open) {
@@ -269,6 +271,7 @@ export function CreateCodeDialog({ open, onClose }: { open: boolean; onClose: ()
       setPc(null);
       setTicks(STARTING_TICKS);
       setMade(null);
+      setByCode(false);
       setBusy(null);
       setError(null);
       return;
@@ -368,6 +371,8 @@ export function CreateCodeDialog({ open, onClose }: { open: boolean; onClose: ()
     }
   };
 
+  if (byCode) return <SendByCode open={open} choice={choice} onBack={() => setByCode(false)} onClose={onClose} />;
+
   if (made) {
     const secrets = made.contents.parts.includes('keys') || made.contents.servers.some((s) => s.signedIn);
     return (
@@ -432,6 +437,9 @@ export function CreateCodeDialog({ open, onClose }: { open: boolean; onClose: ()
           </Button>
           <Button variant="secondary" icon={<FileDown size={16} />} busy={busy === 'saving'} disabled={!pc || !anything || busy === 'making'} onClick={() => void save()}>
             Save as a file…
+          </Button>
+          <Button variant="secondary" disabled={!pc || !anything || !!busy} onClick={() => setByCode(true)}>
+            Send with a code
           </Button>
           <Button variant="primary" busy={busy === 'making'} disabled={!pc || !anything || busy === 'saving'} onClick={() => void make()}>
             Create code
@@ -564,6 +572,10 @@ export function CreateCodeDialog({ open, onClose }: { open: boolean; onClose: ()
               </dd>
             </div>
             <div>
+              <dt>Send with a code</dt>
+              <dd>Type the 8-character code another device shows under Use a code: a PC, Mac, iPhone, iPad or Apple TV. The setup goes straight to it.</dd>
+            </div>
+            <div>
               <dt>As a file</dt>
               <dd>The same things in a file you send yourself. Nothing is uploaded, and the file is not encrypted: anyone who has it can read it.</dd>
             </div>
@@ -572,6 +584,267 @@ export function CreateCodeDialog({ open, onClose }: { open: boolean; onClose: ()
       )}
       {error && <p className="field__error">{error}</p>}
     </Dialog>
+  );
+}
+
+// ---------- Sending to a device that shows a short code ----------
+
+/** "7KQ2M9XD" typed so far, with the hyphen put in as it is typed. */
+const typedShort = (text: string) => {
+  const chars = text
+    .toUpperCase()
+    .replace(/O/g, '0')
+    .replace(/[IL]/g, '1')
+    .replace(/[^0-9A-HJKMNP-TV-Z]/g, '')
+    .slice(0, SHORT_CODE_LENGTH);
+  return chars.length > 4 ? showShortCode(chars) : chars;
+};
+
+const PROGRESS: Record<SendProgress['kind'], (device: string) => string> = {
+  looking: () => 'Looking for the device showing that code…',
+  found: (d) => `Found ${d}. Encrypting the setup…`,
+  sent: (d) => `Sent. Waiting for ${d} to open it…`,
+};
+
+/**
+ * Sends what is ticked to the device showing a short code (lib/setupCode.ts): another PC, or a
+ * Mac, iPhone, iPad or Apple TV. The long code goes inside the exchange, sealed; the copy it
+ * points at is deleted as soon as the other device says it has the setup.
+ */
+function SendByCode({ open, choice, onBack, onClose }: { open: boolean; choice: ShareChoice; onBack: () => void; onClose: () => void }) {
+  const [text, setText] = useState('');
+  const [progress, setProgress] = useState<SendProgress | null>(null);
+  const [done, setDone] = useState<SendOutcome<CreatedShare> | null>(null);
+  const [stopping, setStopping] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const abort = useRef<AbortController | null>(null);
+  useEffect(() => () => abort.current?.abort(), []);
+  const sending = !!progress && !done;
+  const code = readShortCode(text);
+
+  const send = async () => {
+    if (sending || !code) return;
+    const control = new AbortController();
+    abort.current = control;
+    setError(null);
+    setDone(null);
+    setProgress({ kind: 'looking' });
+    try {
+      const out = await sendWithCode({ typed: code, name: THIS_DEVICE, make: (signal) => createShare(choice, signal), discard: (m) => stopSharing(m), onProgress: setProgress, signal: control.signal });
+      if (control.signal.aborted) return;
+      if (out.kind === 'failed') {
+        setError(out.message);
+        setProgress(null);
+      } else setDone(out);
+    } catch (e) {
+      if (control.signal.aborted) return;
+      setError(e instanceof SendCodeError ? e.message : shareMessage(e));
+      setProgress(null);
+    }
+  };
+
+  const stop = async () => {
+    if (done?.kind !== 'noAnswer') return;
+    setStopping(true);
+    try {
+      await stopSharing(done.made);
+      toast.success('The copy was deleted.');
+      onClose();
+    } catch (e) {
+      setError(shareMessage(e));
+      setStopping(false);
+    }
+  };
+
+  if (done?.kind === 'received') {
+    return (
+      <Dialog open={open} onClose={onClose} title={`Sent to ${done.device}`} width={560} footer={<Button variant="primary" data-step-focus onClick={onClose}>Done</Button>}>
+        <p className="dialog__text">{done.device} has the setup and shows what is in it. The copy used to send it is deleted.</p>
+        <Contents contents={done.made.contents} />
+      </Dialog>
+    );
+  }
+
+  if (done?.kind === 'noAnswer') {
+    return (
+      <Dialog
+        open={open}
+        onClose={() => !stopping && onClose()}
+        title={`${done.device} did not answer`}
+        width={560}
+        footer={
+          <>
+            <Button variant="primary" disabled={stopping} data-step-focus onClick={onClose}>
+              Done
+            </Button>
+            {done.made.deleteToken && (
+              <Button variant="ghost" busy={stopping} onClick={() => void stop()}>
+                Stop sharing
+              </Button>
+            )}
+          </>
+        }
+      >
+        <p className="dialog__text">
+          The setup was sent, but {done.device} did not say it opened it. It may still: the encrypted copy is kept at {done.made.host.name} until {until(done.made.expiresAt)}. Stop sharing deletes it now.
+        </p>
+        {error && <p className="field__error">{error}</p>}
+      </Dialog>
+    );
+  }
+
+  return (
+    <Dialog
+      open={open}
+      onClose={() => !sending && onClose()}
+      title="Send with a code"
+      width={520}
+      footer={
+        <>
+          <Button variant="ghost" disabled={sending} onClick={onBack}>
+            Back
+          </Button>
+          <Button variant="primary" busy={sending} disabled={!code} onClick={() => void send()}>
+            Send
+          </Button>
+        </>
+      }
+    >
+      <p className="dialog__text">On the other device, open Use a code. Type the code it shows.</p>
+      <input
+        data-step-focus
+        className={`share-entry share-entry--short ${error ? 'has-error' : ''}`}
+        value={text}
+        disabled={sending}
+        spellCheck={false}
+        autoComplete="off"
+        aria-label="Code the other device shows"
+        aria-invalid={!!error}
+        placeholder="XXXX-XXXX"
+        onChange={(e) => {
+          setText(typedShort(e.target.value));
+          setError(null);
+        }}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') {
+            e.preventDefault();
+            void send();
+          }
+        }}
+      />
+      {error ? <p className="field__error">{error}</p> : <p className="field__hint">{progress ? PROGRESS[progress.kind]('device' in progress ? progress.device : '') : `${SHORT_CODE_LENGTH} letters and digits.`}</p>}
+    </Dialog>
+  );
+}
+
+// ---------- Showing a short code, for a device to send to ----------
+
+type Waiting =
+  | { kind: 'starting' }
+  | { kind: 'offline' }
+  | { kind: 'waiting'; offer: Offer; note?: string }
+  | { kind: 'opening'; from: string }
+  | { kind: 'expired' }
+  | { kind: 'failed'; message: string };
+
+const mmss = (ms: number) => {
+  const s = Math.max(0, Math.ceil(ms / 1000));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+};
+
+/**
+ * Shows a short code and waits for a device to send a setup to it. `take` fetches and opens the
+ * long code that arrives, as typing it would, and says how that went; the sender is told.
+ */
+function ShortCodeWait({ take }: { take: (longCode: string) => Promise<DoneResult> }) {
+  const [gen, setGen] = useState(0);
+  const [state, setState] = useState<Waiting>({ kind: 'starting' });
+  const [now, setNow] = useState(Date.now());
+  const note = useRef<string | undefined>(undefined);
+  const takeRef = useRef(take);
+  takeRef.current = take;
+
+  useEffect(() => {
+    const control = new AbortController();
+    let offer: Offer | null = null;
+    let finished = false;
+    setState({ kind: 'starting' });
+    (async () => {
+      try {
+        offer = await postOffer(THIS_DEVICE, undefined, control.signal);
+      } catch {
+        if (!control.signal.aborted) setState({ kind: 'offline' });
+        return;
+      }
+      if (control.signal.aborted) return;
+      setState({ kind: 'waiting', offer, note: note.current });
+      note.current = undefined;
+      const got = await waitForAnswer(offer, undefined, control.signal);
+      if (!got) return;
+      finished = true;
+      if (got.kind === 'expired') setState({ kind: 'expired' });
+      else if (got.kind === 'refused') {
+        note.current = 'That code didn’t match. Here is a new one.';
+        setGen((g) => g + 1);
+      } else if (got.kind === 'notASetup') setState({ kind: 'failed', message: `${got.from} sent something that is not a setup this ROVE can use. It may need updating.` });
+      else {
+        setState({ kind: 'opening', from: got.from });
+        const result = await takeRef.current(got.longCode);
+        await sendDone(offer, got.keys, result);
+        if (result !== 'received' && !control.signal.aborted) setState({ kind: 'failed', message: '' });
+      }
+    })();
+    return () => {
+      control.abort();
+      if (offer && !finished) void closeOffer(offer);
+    };
+  }, [gen]);
+
+  useEffect(() => {
+    if (state.kind !== 'waiting') return;
+    const t = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(t);
+  }, [state.kind]);
+
+  const again = (
+    <Button variant="secondary" data-step-focus onClick={() => setGen((g) => g + 1)}>
+      New code
+    </Button>
+  );
+
+  if (state.kind === 'offline') {
+    return (
+      <>
+        <p className="field__error">No internet. The code needs ntfy.sh to reach the other device.</p>
+        <div className="share-actions">
+          <Button variant="secondary" data-step-focus onClick={() => setGen((g) => g + 1)}>
+            Try again
+          </Button>
+        </div>
+      </>
+    );
+  }
+  if (state.kind === 'expired' || state.kind === 'failed') {
+    return (
+      <>
+        {state.kind === 'expired' ? <p className="dialog__text">The code ran out.</p> : state.message && <p className="field__error">{state.message}</p>}
+        <div className="share-actions">{again}</div>
+      </>
+    );
+  }
+  const offer = state.kind === 'waiting' ? state.offer : null;
+  return (
+    <>
+      <p className="share-code share-code--short" aria-label="Your code">
+        {offer ? showShortCode(offer.code) : '····-····'}
+      </p>
+      {state.kind === 'waiting' && state.note && <p className="field__error">{state.note}</p>}
+      <p className="dialog__text">
+        {state.kind === 'opening' ? `Got it from ${state.from}. Opening…` : offer ? `Waiting for the other device. Good for ${mmss(offer.until - now)}.` : 'Getting a code…'}
+      </p>
+      <p className="share-small">On the other device, open Share your setup, choose what to send, choose Send with a code and type this code.</p>
+      {state.kind !== 'opening' && <div className="share-actions">{again}</div>}
+    </>
   );
 }
 
@@ -606,6 +879,8 @@ function doneText(r: ShareReport): string {
  */
 export function UseCodeDialog({ open, onClose, firstRun }: { open: boolean; onClose: () => void; firstRun?: boolean }) {
   const [text, setText] = useState('');
+  // A short code shown here for another device to send to, or a long code typed in.
+  const [via, setVia] = useState<'short' | 'long'>('short');
   const [share, setShare] = useState<FetchedShare | null>(null);
   const [pc, setPc] = useState<ThisPc | null>(null);
   const [take, setTake] = useState<TakeChoice | null>(null);
@@ -628,12 +903,13 @@ export function UseCodeDialog({ open, onClose, firstRun }: { open: boolean; onCl
     if (open) return;
     abort.current?.abort();
     setText('');
+    setVia('short');
     setBusy(null);
     back();
   }, [open]);
 
-  /** Opens a setup, from a code or from a file, and reads what is here so each part can say what taking it would do. */
-  const openIt = async (how: 'fetching' | 'reading', get: (signal: AbortSignal) => Promise<FetchedShare>) => {
+  /** Opens a setup, from a code or from a file, and reads what is here so each part can say what taking it would do. Returns what went wrong, if anything. */
+  const openIt = async (how: 'fetching' | 'reading', get: (signal: AbortSignal) => Promise<FetchedShare>): Promise<unknown> => {
     const control = new AbortController();
     abort.current = control;
     setBusy(how);
@@ -641,17 +917,27 @@ export function UseCodeDialog({ open, onClose, firstRun }: { open: boolean; onCl
     try {
       const got = await get(control.signal);
       const here = await readThisPc();
-      if (control.signal.aborted) return;
+      if (control.signal.aborted) return null;
       setShare(got);
       setPc(here);
       setTake(startingTake(got.contents, !!firstRun && here.addons.length === 0));
+      return null;
     } catch (e) {
       if (!control.signal.aborted) setError(shareMessage(e));
+      return e ?? new Error('failed');
     } finally {
       if (!control.signal.aborted) setBusy(null);
     }
   };
   const fetchIt = () => openIt('fetching', (signal) => fetchShare(text, signal));
+  /** The long code another device sent to the short code shown here, and what to tell that device. */
+  const takeSent = async (longCode: string): Promise<DoneResult> => {
+    const e = await openIt('fetching', (signal) => fetchShare(longCode, signal));
+    if (!e) return 'received';
+    // Nobody typed it, so a message about mistyping would mislead.
+    if (e instanceof ShareCodeError) setError('What arrived could not be opened. Send it again, or update ROVE on both devices.');
+    return e instanceof ShareError && (e.problem === 'network' || e.problem === 'gone' || e.problem === 'refused') ? 'fetch' : 'notASetup';
+  };
   const readFile = (f: File) =>
     openIt('reading', async () => {
       if (f.size > MAX_SETUP_BYTES) throw new ShareError('too-large', 'That file is larger than a ROVE setup can be, so it was not opened.');
@@ -949,6 +1235,36 @@ export function UseCodeDialog({ open, onClose, firstRun }: { open: boolean; onCl
   }
 
   const typed = tidyCode(text).length;
+  const fileInput = <input ref={file} type="file" accept=".json,application/json" hidden onChange={(e) => (e.target.files?.[0] && void readFile(e.target.files[0]), (e.target.value = ''))} />;
+
+  if (via === 'short') {
+    return (
+      <Dialog
+        open={open}
+        onClose={() => !busy && onClose()}
+        title="Get a setup from another device"
+        width={520}
+        footer={
+          <>
+            <Button variant="ghost" disabled={!!busy} onClick={onClose}>
+              Cancel
+            </Button>
+            <Button variant="secondary" icon={<FileUp size={16} />} busy={busy === 'reading'} disabled={busy === 'fetching'} onClick={() => file.current?.click()}>
+              From a file…
+            </Button>
+            <Button variant="secondary" disabled={!!busy} onClick={() => (setVia('long'), setError(null))}>
+              Have a longer code?
+            </Button>
+          </>
+        }
+      >
+        {error && <p className="field__error">{error}</p>}
+        <ShortCodeWait take={takeSent} />
+        {fileInput}
+      </Dialog>
+    );
+  }
+
   return (
     <Dialog
       open={open}
@@ -957,8 +1273,8 @@ export function UseCodeDialog({ open, onClose, firstRun }: { open: boolean; onCl
       width={520}
       footer={
         <>
-          <Button variant="ghost" disabled={!!busy} onClick={onClose}>
-            Cancel
+          <Button variant="ghost" disabled={!!busy} onClick={() => (setVia('short'), setError(null))}>
+            Back
           </Button>
           <Button variant="secondary" icon={<FileUp size={16} />} busy={busy === 'reading'} disabled={busy === 'fetching'} onClick={() => file.current?.click()}>
             From a file…
@@ -994,7 +1310,7 @@ export function UseCodeDialog({ open, onClose, firstRun }: { open: boolean; onCl
           }
         }}
       />
-      <input ref={file} type="file" accept=".json,application/json" hidden onChange={(e) => (e.target.files?.[0] && void readFile(e.target.files[0]), (e.target.value = ''))} />
+      {fileInput}
       {error ? (
         <p className="field__error">{error}</p>
       ) : (
